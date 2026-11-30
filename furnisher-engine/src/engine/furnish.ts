@@ -327,6 +327,10 @@ export function furnishRoom(room: Room, aptType: number, opts: FurnishOptions = 
   const pipeline  = opts.pipeline ?? defaultPipeline;
   const fallbacks = fallbacksFor(opts);
   const ways = waysToFurnish(room.name, aptType, lib, pipeline, fallbacks, modularKitchen(room, opts));
+  if (room.prefer?.length) {
+    const pref = preferredWays(room, aptType, lib, pipeline, ways);
+    if (pref) return furnishPreferred(room, aptType, opts, pref);
+  }
 
   const optionsOf = (way: Way): FurnishOptions => (way.pieces ? { ...opts, pieces: way.pieces } : opts);
 
@@ -345,6 +349,69 @@ export function furnishRoom(room: Room, aptType: number, opts: FurnishOptions = 
     }
   }
   return { ...regular, fallback: null, options: optionsOf(ways[0]) };
+}
+
+// ─── Preferred alternatives (Room.prefer, 2026-11-30) ─────────────────────────
+//
+// A room may say which alternative of a step it wants first, e.g. a bathroom
+// with a tub in the source plan: prefer ["Bathtube"]. The ways that place the
+// preferred piece are tried first (the regular one, if it already does, then
+// the fallback rules that do, then an extra way with the preferred piece for
+// this apartment type: its compact "<name>CH" version, else the piece itself,
+// each looked up the nearest-type way). Only when none of them is complete,
+// the room is furnished exactly as without a preference.
+
+/** The piece a way places for a step: its fallback piece, else the regular choice for this apartment type. */
+function pieceOf(way: Way, alts: string[], lib: FurnitureLibrary, aptType: number, category: ReturnType<typeof roomNameToCategory>): string | null {
+  const p = way.pieces?.find(q => alts.includes(q.replaces));
+  if (p) return p.furnitureName;
+  return resolveStep(lib, aptType, category, alts)?.name ?? null;
+}
+
+/** Ways that place every preferred alternative, in the order to try them; null when the room has no step to prefer in. */
+function preferredWays(room: Room, aptType: number, lib: FurnitureLibrary, pipeline: Pipeline, ways: Way[]): Way[] | null {
+  const pref = room.prefer ?? [];
+  const category = roomNameToCategory(room.name);
+  const steps = (pipeline[roomSection(room.name)] ?? []).filter(alts => alts.length > 1 && alts.some(a => pref.includes(a)));
+  if (!steps.length) return null;
+  const wants = (name: string | null, alts: string[]) => {
+    const p = alts.find(a => pref.includes(a))!;
+    return !!name && name.startsWith(p);
+  };
+  const fits = (way: Way) => steps.every(alts => wants(pieceOf(way, alts, lib, aptType, category), alts));
+  const out = ways.filter(fits);
+  // The extra way: the preferred piece where no way places it yet (e.g. a bathtub in a 1- or 2-room apartment).
+  const extra: FallbackPiece[] = [];
+  for (const alts of steps) {
+    if (out.some(w => wants(pieceOf(w, alts, lib, aptType, category), alts))) continue;
+    const p = alts.find(a => pref.includes(a))!;
+    const regular = resolveStep(lib, aptType, category, alts)?.name ?? alts[0];
+    for (const name of [p + "CH", p]) {
+      const e = findFurnitureByName(lib, aptType, category, name);
+      if (e) { extra.push({ furnitureName: name, replaces: regular, ...(e.apartmentType !== aptType ? { aptType: e.apartmentType } : {}) }); break; }
+    }
+  }
+  if (extra.length === steps.length) {
+    out.push({ pieces: extra, fallback: { id: "preferred", label: extra.map(p => `${p.furnitureName} instead of ${p.replaces}`).join(", ") + " (preferred)",
+                                          penaltyPoints: 0, pieces: extra } });
+  }
+  return out.length ? out : null;
+}
+
+/** furnishRoom with a preference: the preferred ways first, then the room as without one. */
+function furnishPreferred(room: Room, aptType: number, opts: FurnishOptions, pref: Way[]): FurnishedRoom {
+  const optionsOf = (way: Way): FurnishOptions => (way.pieces ? { ...opts, pieces: way.pieces } : opts);
+  const runs = opts.searchRuns ?? SEARCH_RUNS;
+  for (const way of pref) {
+    const wayOpts = optionsOf(way);
+    const ranked = furnishWith(room, aptType, wayOpts);
+    if (isComplete(ranked.result)) return { ...ranked, fallback: way.fallback, options: wayOpts };
+    if (runs > 0) {
+      const found = searchOtherPositions(room, aptType, wayOpts, runs).selection;
+      if (found) return { ...attemptAt(room, aptType, wayOpts, found), fallback: way.fallback, options: wayOpts };
+    }
+  }
+  return furnishRoom({ ...room, prefer: undefined }, aptType, opts);
 }
 
 // ─── Score ────────────────────────────────────────────────────────────────────

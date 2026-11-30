@@ -47,6 +47,13 @@ export interface Room {
    */
   doorArc?: boolean;
   /**
+   * Alternatives to try first for a step that has several ("Bathtube | Shower"), matched by name prefix:
+   * ["Bathtube"] for a bathroom that has a tub in the source plan, ["Shower"] for one with a shower.
+   * Ways that place the preferred piece (also its compact or nearest-type version) come first; when none is
+   * complete, the room is furnished as without a preference. Default: none, as before (2026-11-30, Swiss Dwellings).
+   */
+  prefer?: string[];
+  /**
    * Center points of windows on walls.
    * Used to exclude wall segments from wardrobe placement only.
    */

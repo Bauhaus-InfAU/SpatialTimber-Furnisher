@@ -53,6 +53,8 @@ export interface RoomInput {
   open?: boolean | null;
   /** Floor area (m²), the room's weight in the apartment score; default: the polygon's area. */
   area?: number;
+  /** Alternatives to try first, e.g. ["Bathtube"] or ["Shower"] for a bathroom (see Room.prefer). Default: none. */
+  prefer?: string[];
 }
 
 export interface ApartmentRequest {
@@ -391,7 +393,8 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
       .filter(d => distPointToPolygon(d, polygon) <= ADJACENT_DOOR_THRESHOLD)
       .map(snap);
     const windows = (r.windows ?? []).map(snap);
-    return { name, polygon, doors, windows };
+    const prefer = Array.isArray(r.prefer) ? r.prefer.filter(p => typeof p === "string" && p) : [];
+    return { name, polygon, doors, windows, prefer };
   });
 
   const aptType = req.aptType ?? inferApartmentType(engineRooms.map(r => r.name));
@@ -455,6 +458,7 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
       ...(open.openKitchen ? { openKitchen: true } : {}),
       ...(reserved?.length ? { reserved } : {}),
       ...(req.doorSwingArc ? { doorArc: true } : {}),
+      ...(er.prefer.length ? { prefer: er.prefer } : {}),
     };
   };
 
