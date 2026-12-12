@@ -62,9 +62,18 @@ function getLevelWeights(roomName: RoomName, stepCount: number): number[] {
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
-export function scoreRoom(roomName: RoomName, result: PipelineWithOptions): RoomScore {
+/** The default weight of each pipeline step of a room (Bedroom [0.6, 0.4], Children [0.7, 0.3], others 1/N). */
+export function levelWeights(roomName: RoomName, stepCount: number): number[] {
+  return getLevelWeights(roomName, stepCount);
+}
+
+/**
+ * Score a furnished room. `weights` (optional) replaces the default level
+ * weights, one per pipeline step; it is ignored unless it has one entry per step.
+ */
+export function scoreRoom(roomName: RoomName, result: PipelineWithOptions, weights?: number[]): RoomScore {
   const { steps } = result;
-  const weights = getLevelWeights(roomName, steps.length);
+  if (!weights || weights.length !== steps.length) weights = getLevelWeights(roomName, steps.length);
 
   const stepScores: StepScore[] = steps.map((step, i) => {
     const preferredCount = step.allOptions.filter(o => o.variantIndex === 0).length;

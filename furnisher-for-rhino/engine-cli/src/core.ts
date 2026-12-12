@@ -8,8 +8,9 @@
 // runtime. Callers should silence console.log/debug/info before invoking
 // processRequest if stdout is their JSON channel.
 
-import { getAllPlacements, getDoorRectangles, doorWidth, subtractPolygon, simplifyPolygon as engineSimplify } from "../../../furnisher-engine/src/engine/index";
-import { scoreRoom } from "../../../furnisher-engine/src/engine/scorer";
+import { getAllPlacements, getDoorRectangles, doorWidth, subtractPolygon, overlapArea, simplifyPolygon as engineSimplify } from "../../../furnisher-engine/src/engine/index";
+import { insetInside } from "../../../furnisher-engine/src/engine/placer";
+import { scoreRoom, levelWeights } from "../../../furnisher-engine/src/engine/scorer";
 import { defaultLibrary, defaultPipeline, defaultFallbacks } from "../../../furnisher-engine/src/library/loader";
 import { findFurnitureByName, resolveStep, resolveStepNearestType, roomNameToCategory } from "../../../furnisher-engine/src/library/lookup";
 import type { ResolvedStep } from "../../../furnisher-engine/src/library/lookup";
@@ -280,6 +281,8 @@ interface StrictOpts {
   pipeline?: Pipeline;
   /** Default: the nearest-type rule (resolveStepNearestType). */
   choose?: StepChooser;
+  /** Level weights for scoring (one per step); default: the scorer's own. */
+  weights?: number[];
 }
 
 function runStrictPipelineAt(
@@ -403,7 +406,7 @@ function sortOptionsByScore(
         ...new Array(steps.length - si - 1).fill(0),
       ];
       const r  = runStrictPipelineAt(room, aptType, sels, opts);
-      const rs = scoreRoom(room.name, r);
+      const rs = scoreRoom(room.name, r, opts?.weights);
       scored.push({ origIdx: oi, score: rs.score });
     }
     scored.sort((a, b) => b.score - a.score || a.origIdx - b.origIdx);
@@ -523,7 +526,24 @@ function isComplete(result: PipelineWithOptions): boolean {
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
-export function processRequest(req: Request) {
+/**
+ * Rules for one request, in place of the engine's own (furniture_library.json,
+ * placement_order.md, fallbacks.json, the scorer's level weights). Each part is
+ * optional; a missing part keeps the engine's. Nothing is kept after the call.
+ */
+export interface FurnishRules {
+  library?: FurnitureLibrary;
+  pipeline?: Pipeline;
+  fallbacks?: FallbackSet;
+  /** Per pipeline section ("Bedroom", "Children", "Kitchen", ...): one weight per step, in step order.
+   *  Used only when it has one entry per step of the room's run. */
+  weights?: Record<string, number[]>;
+}
+
+export function processRequest(req: Request, rules?: FurnishRules) {
+  const lib       = rules?.library   ?? defaultLibrary;
+  const pipeline  = rules?.pipeline  ?? defaultPipeline;
+  const fallbacks = rules?.fallbacks ?? defaultFallbacks;
   const childCounter = { n: 0 };
   const allDoors = req.doors ?? [];
 
@@ -562,13 +582,14 @@ export function processRequest(req: Request) {
     };
 
     // Regular pieces first; the fallbacks only for a room they furnish completely.
-    const rungs = buildRungs(er.name, aptType, defaultLibrary, defaultPipeline, defaultFallbacks);
+    const rungs = buildRungs(er.name, aptType, lib, pipeline, fallbacks);
+    const weights = rules?.weights?.[sectionName(er.name)];
     let rung = rungs[0];
-    let opts: StrictOpts = { choose: rung.choose };
+    let opts: StrictOpts = { choose: rung.choose, library: lib, pipeline, weights };
     let run = furnishWith(opts);
     if (!isComplete(run.result)) {
       for (const next of rungs.slice(1)) {
-        const nextOpts: StrictOpts = { choose: next.choose };
+        const nextOpts: StrictOpts = { choose: next.choose, library: lib, pipeline, weights };
         const nextRun = furnishWith(nextOpts);
         if (isComplete(nextRun.result)) { rung = next; opts = nextOpts; run = nextRun; break; }
       }
@@ -632,7 +653,7 @@ export function processRequest(req: Request) {
     }
 
     // Score this room; a fallback costs its reduction of points.
-    const roomScore = scoreRoom(er.name, result);
+    const roomScore = scoreRoom(er.name, result, weights);
     const fb = rung.fallback;
     const score = fb && fb.penaltyPoints
       ? Math.max(0, Math.round((roomScore.score - fb.penaltyPoints) * 10) / 10)
@@ -707,4 +728,154 @@ export function processRequest(req: Request) {
   });
 
   return { aptType, rooms: roomsOut };
+}
+
+// ─── App interface: rules per call, placement check ─────────────────────────
+//
+// Added for apps that let a visitor try other rules or move a piece by hand
+// (SpatialTimber Furnisher app). The defaults of processRequest are unchanged:
+// without `rules` it answers exactly as before.
+
+/** processRequest with rules for this one call (see FurnishRules). */
+export function furnish(request: Request, rules?: FurnishRules) {
+  return processRequest(request, rules);
+}
+
+/** The engine's own rules, as copies a caller may change and pass back to furnish(). */
+export function defaultRules(): Required<Omit<FurnishRules, "weights">> {
+  return JSON.parse(JSON.stringify({ library: defaultLibrary, pipeline: defaultPipeline, fallbacks: defaultFallbacks }));
+}
+
+export { levelWeights };
+
+/** A placed piece as processRequest returns it (StepOut): its free area and its footprint, in world metres. */
+export interface PieceShape {
+  furnitureName: string;
+  /** Free area (bboxBig): the piece with the space in front of it. */
+  bbox: Point2D[];
+  /** Footprint (bboxSmall): the piece itself. */
+  smallBbox: Point2D[];
+}
+
+export interface PlacementCheckInput {
+  /** The room, as in a Request (name and polygon). */
+  room: RoomInput;
+  /** Door points, as in a Request; those within 0.4 m of the room count. */
+  doors?: Point2D[];
+  /** The piece at the pose to check. */
+  piece: PieceShape;
+  /** The room's other pieces, where they stand. */
+  others?: PieceShape[];
+}
+
+export type PlacementViolationCode =
+  | "outside-room"           // the footprint leaves the room
+  | "free-area-outside-room" // the free area in front of the piece leaves the room
+  | "overlaps-piece"         // the footprint overlaps another piece's footprint
+  | "free-area-blocked"      // another piece stands in this piece's free area
+  | "blocks-free-area"       // this piece stands in another piece's free area
+  | "blocks-door"            // the footprint stands in a door's swing
+  | "off-wall"               // the piece does not stand against a wall (all but the freestanding ones)
+  | "fitted";                // a fitted kitchen counter: it follows its walls and only the engine places it
+
+export interface PlacementViolation {
+  code: PlacementViolationCode;
+  /** Index into `others`, for the codes about another piece. */
+  other?: number;
+  /** Index into the room's doors (as DoorOut lists them), for "blocks-door". */
+  door?: number;
+}
+
+/** The placer's margin: a footprint may reach this far into a wall, a door or a free area (insetInside). */
+const MARGIN = 0.03;
+/** Distance within which an edge counts as standing on a wall (as referenceWalls). */
+const WALL_TOL = 0.02;
+
+/** `pts` pulled `m` toward their centroid, as insetInside does. */
+function insetBy(pts: Point2D[], m: number): Point2D[] {
+  const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+  const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+  return pts.map((p): Point2D => {
+    const dx = cx - p[0], dy = cy - p[1], l = Math.hypot(dx, dy);
+    if (l < 1e-9) return [p[0], p[1]];
+    const k = Math.min(m, l * 0.5) / l;
+    return [p[0] + dx * k, p[1] + dy * k];
+  });
+}
+
+/** `poly` cut to the slab lo <= (p·d) <= hi (Sutherland–Hodgman against two parallel lines). */
+function clipToSlab(poly: Point2D[], d: Point2D, lo: number, hi: number): Point2D[] {
+  const cut = (pts: Point2D[], inside: (p: Point2D) => number): Point2D[] => {
+    const out: Point2D[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length], fa = inside(a), fb = inside(b);
+      if (fa >= 0) out.push(a);
+      if ((fa >= 0) !== (fb >= 0)) { const t = fa / (fa - fb); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+    }
+    return out;
+  };
+  const u = (p: Point2D) => p[0] * d[0] + p[1] * d[1];
+  return cut(cut(poly, p => u(p) - lo), p => hi - u(p));
+}
+
+/**
+ * Check a piece at a pose the caller chose (e.g. moved by hand) with the rules
+ * the line placer applies, with its tolerances:
+ *  - the footprint inside the room (insetInside);
+ *  - the free area in front of the piece inside the room: the part of the free
+ *    area across the piece's own width (the placer casts its depth rays there;
+ *    the free area may overhang to the sides);
+ *  - no footprint in another footprint or free area, no other footprint in this
+ *    free area, no footprint in a door's swing (each with the placer's 3 cm margin);
+ *  - against a wall (an edge of the footprint or of the free area on a room
+ *    edge), except the freestanding pieces (Dining).
+ * Fitted kitchen counters (Kitchen*) bend to their walls and are placed by the
+ * engine only: they come back with "fitted". Returns every rule broken; ok when none.
+ */
+export function checkPlacement(input: PlacementCheckInput): { ok: boolean; violations: PlacementViolation[] } {
+  const { piece } = input;
+  if (/^Kitchen/.test(piece.furnitureName)) return { ok: false, violations: [{ code: "fitted" }] };
+  const name = resolveRoomName(input.room.name, { n: 0 });
+  const polygon = normalizePolygon(input.room.polygon);
+  const doors = (input.doors ?? []).filter(d => distPointToPolygon(d, polygon) <= ADJACENT_DOOR_THRESHOLD);
+  const room: Room = { name, polygon, ...(doors.length ? { doors } : {}) };
+  const others = input.others ?? [];
+  const v: PlacementViolation[] = [];
+  const fp = piece.smallBbox, free = piece.bbox;
+  const core = insetBy(fp, MARGIN);
+  const hits = (a: Point2D[], b: Point2D[]) => a.length >= 3 && b.length >= 3 && overlapArea(a, b) > 1e-6;
+
+  if (!insetInside(fp, polygon)) v.push({ code: "outside-room" });
+  if (free.length >= 3) {
+    // across the piece's width, along each of its footprint's edge directions; one fit is enough
+    const fits = fp.some((a, i) => {
+      const b = fp[(i + 1) % fp.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (l < 0.05) return false;
+      const d: Point2D = [(b[0] - a[0]) / l, (b[1] - a[1]) / l], us = fp.map(p => p[0] * d[0] + p[1] * d[1]);
+      const front = clipToSlab(free, d, Math.min(...us), Math.max(...us));
+      return front.length < 3 || insetInside(front, polygon);
+    });
+    if (!fits) v.push({ code: "free-area-outside-room" });
+  }
+  others.forEach((o, i) => {
+    const oCore = o.smallBbox.length >= 3 ? insetBy(o.smallBbox, MARGIN) : [];
+    if (hits(core, oCore)) v.push({ code: "overlaps-piece", other: i });
+    if (hits(free, oCore)) v.push({ code: "free-area-blocked", other: i });
+    if (hits(core, o.bbox)) v.push({ code: "blocks-free-area", other: i });
+  });
+  getDoorRectangles(room).forEach((rect, i) => {
+    if (hits(core, rect)) v.push({ code: "blocks-door", door: i });
+  });
+  if (!FREESTANDING.has(piece.furnitureName)) {
+    const onWall = [fp, free].some(shape => shape.some((a, i) => {
+      const b = shape[(i + 1) % shape.length];
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.05) return false;
+      return polygon.some((p, j) => {
+        const q = polygon[(j + 1) % polygon.length];
+        return distPointToSegment(a, p, q) <= WALL_TOL && distPointToSegment(b, p, q) <= WALL_TOL;
+      });
+    }));
+    if (!onWall) v.push({ code: "off-wall" });
+  }
+  return { ok: v.length === 0, violations: v };
 }

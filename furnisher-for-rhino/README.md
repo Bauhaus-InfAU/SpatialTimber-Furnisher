@@ -147,3 +147,14 @@ You can exercise the engine bridge directly:
 
 You should get JSON with a `Bed` step (`optionCount` ~11) and a `Wardrobe` step,
 each carrying `geometry` and `bbox` point arrays.
+
+## App interface (library use of `engine-cli/src/core.ts`)
+
+Apps that bundle `core.ts` themselves (rather than calling the CLI) can also use:
+
+- `furnish(request, rules?)`: `processRequest` with rules for this one call. `rules` may hold `library` (as furniture_library.json), `pipeline` (as parsed from placement_order.md), `fallbacks` (as fallbacks.json) and `weights` (per pipeline section, e.g. `{ "Bedroom": [0.5, 0.5] }`, one weight per step; ignored when the count differs). A missing part keeps the engine's own; nothing is kept after the call. Without `rules` the answer is exactly that of `processRequest`.
+- `defaultRules()`: copies of the engine's own library, placement order and fallbacks, to change and pass back.
+- `levelWeights(roomName, stepCount)`: the scorer's default weights.
+- `checkPlacement({ room, doors, piece, others })`: checks a piece at a pose the caller chose (e.g. moved by hand) with the line placer's rules and tolerances (footprint in the room, the free area across the piece's width in the room, no footprint in another piece or free area or a door swing, against a wall unless freestanding). Returns `{ ok, violations: [{ code, other?, door? }] }`. Fitted kitchen counters answer `fitted`: only the engine places them.
+
+Tests: `cd engine-cli; node --test test/` (needs esbuild, the package's dev dependency).

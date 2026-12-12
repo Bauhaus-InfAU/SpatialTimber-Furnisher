@@ -13,7 +13,7 @@
 import polygonClipping from "polygon-clipping";
 import type { MultiPolygon, Ring } from "polygon-clipping";
 
-const { difference: _rawDifference } = polygonClipping;
+const { difference: _rawDifference, intersection: _rawIntersection } = polygonClipping;
 
 // ─── Robust boolean difference ─────────────────────────────────────────────
 //
@@ -121,6 +121,31 @@ function toClipPoly(pts: Point2D[]): Ring[] {
 export function subtractPolygon(poly: Point2D[], cutout: Point2D[]): Point2D[] {
   const result = difference(toClipPoly(poly), toClipPoly(cutout));
   return pickLargest(result);
+}
+
+/** Boolean intersection, with the same snapping ladder as `difference`. */
+function intersection(a: any, b: any): any {
+  let lastErr: unknown;
+  for (const grid of SNAP_LADDER) {
+    try {
+      return _rawIntersection(snapGeom(a, grid), snapGeom(b, grid));
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr;
+}
+
+/** Area (m²) two simple polygons share; 0 when they only touch along an edge. */
+export function overlapArea(a: Point2D[], b: Point2D[]): number {
+  if (a.length < 3 || b.length < 3) return 0;
+  const mp = intersection(toClipPoly(a), toClipPoly(b)) as MultiPolygon;
+  let area = 0;
+  for (const poly of mp) {
+    area += Math.abs(ringSignedArea(poly[0]));
+    for (const hole of poly.slice(1)) area -= Math.abs(ringSignedArea(hole));
+  }
+  return area;
 }
 
 /**
