@@ -22,6 +22,7 @@ import { backsOntoOpening, polySegDist } from "./openKitchen";
 /** A freestanding living-room piece keeps this far (metres) off a kitchen opening. */
 export const MOUTH_CLEAR = 0.6;
 import { overlapArea, subtractPolygon } from "./subtraction";
+import { acrossAccess, waysKept } from "./way";
 
 export type { PipelineStep, PipelineResult, StepOptions, PipelineWithOptions };
 
@@ -156,6 +157,7 @@ function initialChain(room: Room): ChainState {
     roomRdcChain = subtractPolygon(roomRdcChain, [at(c0, -DOOR_JOIN), at(c1, -DOOR_JOIN), at(c1, 0.01), at(c0, 0.01)]);
     roomRdcChain = subtractPolygon(roomRdcChain, zones[i]);
   });
+  for (const area of room.keepClear ?? []) roomRdcChain = subtractPolygon(roomRdcChain, area);
   // Floor a neighbour has claimed (e.g. bar stools) is neither footprint nor
   // clearance space for this room's furniture.
   for (const area of room.reserved ?? []) {
@@ -201,7 +203,8 @@ function generateStepOptions(
       edgePolygon:      state.roomRdcChain,
       ...(opts?.minKitchenModules ? { minKitchenModules: opts.minKitchenModules } : {}),
     });
-    if (flex.length) return { furnitureName: "Kitchen", options: flex, warnings };
+    const kept = room.keepWays ? flex.filter(o => waysKept(room, [o.placed.smallCutout as Point2D[]])) : flex;
+    if (kept.length) return { furnitureName: "Kitchen", options: kept, warnings };
     // Open kitchens never fall back to the library presets (a rigid block that
     // ignores the opening): no modular layout is an honest "no kitchen".
     warnings.push(openKitchen
@@ -232,6 +235,11 @@ function generateStepOptions(
     const zones = getDoorZones(room);
     raw = raw.filter(o => !o.placed.transformedGeometry.some(g => g.closed && g.points.length > 2 &&
       zones.some(z => overlapArea(g.points as Point2D[], z) > 0.02)));
+  }
+
+  if (room.keepWays) {
+    raw = raw.filter(o => !acrossAccess(room, o.placed.smallCutout as Point2D[]));
+    if (isKitchenStep) raw = raw.filter(o => waysKept(room, [o.placed.smallCutout as Point2D[]]));
   }
 
   // Living room beside an open kitchen: keep the opening open. Nothing

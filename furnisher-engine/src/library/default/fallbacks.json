@@ -321,6 +321,65 @@
       "label": "sofa group two apartment types smaller and dining table one smaller (2 and 3 instead of 4)"
     },
     {
+      "id": "living-two-smaller",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        4
+      ],
+      "replace": {
+        "Sofa": {
+          "name": "Sofa",
+          "aptType": 2
+        },
+        "Dining": {
+          "name": "Dining",
+          "aptType": 2
+        }
+      },
+      "label": "sofa group and dining table two apartment types smaller (2 instead of 4)"
+    },
+    {
+      "id": "sofa-1-dining-2",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        3,
+        4
+      ],
+      "replace": {
+        "Sofa": {
+          "name": "Sofa",
+          "aptType": 1
+        },
+        "Dining": {
+          "name": "Dining",
+          "aptType": 2
+        }
+      },
+      "label": "small sofa (type 1) and a dining table of type 2"
+    },
+    {
+      "id": "living-smallest",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        3,
+        4
+      ],
+      "replace": {
+        "Sofa": {
+          "name": "Sofa",
+          "aptType": 1
+        },
+        "Dining": {
+          "name": "Dining",
+          "aptType": 1
+        }
+      },
+      "label": "small sofa and small table (type 1)"
+    },
+    {
       "id": "wc-min",
       "optIn": true,
       "room": "WC",
@@ -449,7 +508,8 @@
       "replace": {
         "Bed": "BedSingle"
       },
-      "label": "single bed 2.00 x 0.90 m with 0.60 m beside it"
+      "label": "single bed 2.00 x 0.90 m with 0.60 m beside it (bedrooms up to 14 m²)",
+      "maxArea": 14
     }
   ]
 }

@@ -36,14 +36,14 @@ import type { PipelineOptions } from "./pipeline";
 import { FREESTANDING_FURNITURE, MOUTH_CLEAR } from "./pipeline";
 import { passageOk } from "./kitchenFlex";
 import { backsOntoOpening, polySegDist } from "./openKitchen";
+import { acrossAccess, atWindow, waysKept, wayTester } from "./way";
+export { PASSAGE, wayTester } from "./way";
 import type { PipelineWithOptions, PlacementOption } from "./types";
 
 /** Raster along walls (m); the ends of a wall and the edges of door zones are tried as well. */
 export const WALL_STEP = 0.05;
 /** Grid for freestanding pieces (m). */
 export const FREE_STEP = 0.1;
-/** Width of the way that connects the doors and the pieces (m). */
-export const PASSAGE = 0.6;
 /** Bounds: search nodes visited, layouts kept, layouts tested for the way. */
 const MAX_NODES = 4_000_000, MAX_LAYOUTS = 4000, MAX_WAY_TESTS = 120;
 
@@ -118,7 +118,7 @@ function spotsOf(room: Room, entry: FurnitureEntry, freestanding: boolean, zones
   const piece = entry.pieces[0];
   if (!piece) return [];
   const poly = room.polygon, openSegs = room.openSegments ?? [];
-  const keepOff = [...zones, ...(room.reserved ?? [])];
+  const keepOff = [...zones, ...(room.reserved ?? []), ...(room.keepClear ?? [])];
   const keepBox = keepOff.map(boxOf);
   const out: Spot[] = [];
   const seen = new Set<string>();
@@ -133,9 +133,11 @@ function spotsOf(room: Room, entry: FurnitureEntry, freestanding: boolean, zones
     if ((room.reserved ?? []).some(z => convexOverlap(big, z))) return;
     if (!insetInside(small, poly) || !insetInside(big, poly)) return;
     if (freestanding ? openSegs.some(([a, b]) => polySegDist(small, a, b) < MOUTH_CLEAR) : backsOntoOpening(option.placed, openSegs)) return;
+    if (acrossAccess(room, small)) return;
     if (!passageOk(openSegs, [small, ...(room.reserved ?? [])])) return;
     let cost = 0;
     zones.forEach((z, i) => { if (!boxesApart(bBox, keepBox[i])) cost += convexSharedArea(big, z); });
+    if (room.keepWays && atWindow(room, entry.furnitureName, small)) cost += 0.3;
     out.push({ option, small, big, sBox, bBox, cost });
   };
 
@@ -221,58 +223,6 @@ function freeSpots(poly: Point2D[], entry: FurnitureEntry, v: FurnitureVariant, 
   }
 }
 
-// ─── The way through the room ────────────────────────────────────────────────
-
-/** Grid of the way test (m): finer where the way is narrower than PASSAGE. */
-const CELL_WIDE = 0.1, CELL_NARROW = 0.05;
-
-function segDist(p: Point2D, a: Point2D, b: Point2D): number {
-  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
-  const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
-  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
-}
-const polyDist = (p: Point2D, q: Point2D[]) => (pointInPolygon(p, q) ? 0 : Math.min(...q.map((a, i) => segDist(p, a, q[(i + 1) % q.length]))));
-
-/** Tests layouts of one room: is there one way, PASSAGE wide, from every door to every other and to every piece? */
-export function wayTester(room: Room, passage = PASSAGE): (footprints: Point2D[][]) => boolean {
-  const poly = room.polygon, r = passage / 2 - 0.01, CELL = passage < PASSAGE ? CELL_NARROW : CELL_WIDE;
-  const b = boxOf(poly), nx = Math.ceil((b.x1 - b.x0) / CELL) + 1, ny = Math.ceil((b.y1 - b.y0) / CELL) + 1;
-  const base = new Uint8Array(nx * ny);
-  const at = (i: number): Point2D => [b.x0 + (i % nx) * CELL, b.y0 + Math.floor(i / nx) * CELL];
-  for (let i = 0; i < base.length; i++) {
-    const p = at(i);
-    if (pointInPolygon(p, poly) && poly.every((a, k) => segDist(p, a, poly[(k + 1) % poly.length]) >= r)) base[i] = 1;
-  }
-  const near = (p: Point2D, d: number) => { const out: number[] = []; for (let i = 0; i < base.length; i++) if (base[i] && Math.hypot(at(i)[0] - p[0], at(i)[1] - p[1]) <= d) out.push(i); return out; };
-  const doors = (room.doors ?? []).map(d => near(d, 0.5)).filter(s => s.length);
-  return (footprints) => {
-    const free = base.slice();
-    for (const f of footprints) {
-      const fb = boxOf(f);
-      for (let i = 0; i < free.length; i++) {
-        if (!free[i]) continue;
-        const p = at(i);
-        if (p[0] < fb.x0 - r || p[0] > fb.x1 + r || p[1] < fb.y0 - r || p[1] > fb.y1 + r) continue;
-        if (polyDist(p, f) < r) free[i] = 0;
-      }
-    }
-    // Every stretch of free floor at the first door counts as a start (a pocket beside it may be cut off from the way).
-    const starts = doors.length ? doors[0].filter(i => free[i]) : free.indexOf(1) >= 0 ? [free.indexOf(1)] : [];
-    const tried = new Uint8Array(free.length);
-    return starts.some((start) => {
-    if (tried[start]) return false;
-    const seen = new Uint8Array(free.length), queue = [start];
-    seen[start] = tried[start] = 1;
-    while (queue.length) {
-      const i = queue.pop()!, x = i % nx;
-      for (const j of [x > 0 ? i - 1 : -1, x < nx - 1 ? i + 1 : -1, i - nx, i + nx]) if (j >= 0 && j < free.length && free[j] && !seen[j]) { seen[j] = tried[j] = 1; queue.push(j); }
-    }
-    if (!doors.every(d => d.some(i => seen[i]))) return false;
-    return footprints.every((f) => { for (let i = 0; i < seen.length; i++) if (seen[i] && polyDist(at(i), f) <= r + 0.15) return true; return false; });
-    });
-  };
-}
-
 // ─── Search ──────────────────────────────────────────────────────────────────
 
 /**
@@ -317,7 +267,7 @@ export function denseSearch(room: Room, aptType: number, opts: PipelineOptions =
   if (!layouts.length) return null;
   layouts.sort((a, b) => a.cost - b.cost);
 
-  const passes = wayTester(room, opts.passage);
+  const passes = room.keepWays && !opts.passage ? (f: Point2D[][]) => waysKept(room, f) : wayTester(room, opts.passage);
   // The best layouts first, then samples of the rest (neighbouring layouts fail together).
   const order = layouts.slice(0, MAX_WAY_TESTS / 2);
   const rest = layouts.slice(order.length), stride = Math.max(1, Math.floor(rest.length / (MAX_WAY_TESTS / 2)));

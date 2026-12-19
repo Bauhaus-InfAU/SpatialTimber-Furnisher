@@ -89,6 +89,15 @@ export interface Room {
    */
   openKitchen?: boolean;
   /**
+   * Other stretches of the outline without a wall, one list per neighbouring space (e.g. a kitchen niche open to the
+   * hall or to the only room of a studio). Read only with keepWays (2026-12-19).
+   */
+  access?: [Point2D, Point2D][][];
+  /** A layout counts only when one way connects every access with every piece and no piece stands across an opening (way.ts). */
+  keepWays?: boolean;
+  /** Floor in front of a neighbouring kitchen's counter: free of footprints, like a door zone. */
+  keepClear?: Point2D[][];
+  /**
    * Floor areas taken by a neighbouring room's furniture (e.g. the bar stools
    * of an open kitchen standing on the living-room side of the opening).
    * Subtracted from the room before its first piece is placed.

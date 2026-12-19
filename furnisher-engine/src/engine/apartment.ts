@@ -34,9 +34,14 @@ import type { FallbackSet } from "../library/types";
 import { defaultPipeline } from "../library/loader";
 import { detectOpenKitchens, openKitchenHint, isOpenKitchenName, splitPassages } from "./openKitchen";
 import type { OpenKitchenResult } from "./openKitchen";
+import { overlapArea } from "./subtraction";
 import { planKitchenBars } from "./kitchenBar";
 import type { RoomName, Point2D, Room } from "../layout/types";
 import type { PlacementOption, PipelineWithOptions } from "./types";
+
+/** Door of a WC under the compact standard with keepWays (m): narrower than the others. */
+const WC_DOOR = 0.7;
+const polyAreaOf = (p: Point2D[]) => p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) / 2;
 
 // ─── Wire shapes ─────────────────────────────────────────────────────────────
 
@@ -61,6 +66,8 @@ export interface RoomInput {
    * ADJACENT_DOOR_THRESHOLD of the room, which in plans with real walls also picks up the neighbours' doors.
    */
   doors?: Point2D[];
+  /** Stretches of the outline without a wall, one list per neighbouring space (Room.access; not the opening of an open kitchen). */
+  access?: [Point2D, Point2D][][];
 }
 
 export interface ApartmentRequest {
@@ -94,6 +101,8 @@ export interface ApartmentRequest {
   denseSearch?: boolean;
   /** The standard set by real flats, FurnishOptions.compactStandard (2026-12-19). Default false. */
   compactStandard?: boolean;
+  /** Every layout must leave a way between all accesses and pieces (Room.keepWays, 2026-12-19). Default false. */
+  keepWays?: boolean;
 }
 
 export interface VariantGroup {
@@ -418,7 +427,7 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
     const doors = (r.doors ?? allDoors.filter(d => distPointToPolygon(d, polygon) <= ADJACENT_DOOR_THRESHOLD)).map(snap);
     const windows = (r.windows ?? []).map(snap);
     const prefer = Array.isArray(r.prefer) ? r.prefer.filter(p => typeof p === "string" && p) : [];
-    return { name, polygon, doors, windows, prefer };
+    return { name, polygon, doors, windows, prefer, access: r.access ?? [], keepClear: [] as Point2D[][] };
   });
 
   const aptType = req.aptType ?? inferApartmentType(engineRooms.map(r => r.name));
@@ -485,6 +494,8 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
       ...(reserved?.length ? { reserved } : {}),
       ...(req.doorSwingArc ? { doorArc: true } : {}),
       ...(er.prefer.length ? { prefer: er.prefer } : {}),
+      ...(req.keepWays ? { keepWays: true, ...(er.access.length ? { access: er.access } : {}), ...(er.keepClear.length ? { keepClear: er.keepClear } : {}) } : {}),
+      ...(req.keepWays && req.compactStandard && er.name === "WC" ? { doorLeaf: WC_DOOR } : {}),
     };
   };
 
@@ -614,7 +625,7 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
     });
 
     // Door geometry from the engine
-    const dw = furnishedRoom.doorLeaf ?? doorWidth(er.name);
+    const dw = furnishedRoom.doorLeaf ?? room.doorLeaf ?? doorWidth(er.name);
     const doorRects = getDoorRectangles(furnishedRoom.doorLeaf ? { ...room, doorLeaf: furnishedRoom.doorLeaf } : room);
     const doors: DoorOut[] = doorRects.map((rect, i) => {
       const near = pickHingeIndex(rect[0], rect[1], er.polygon), swing = furnishedRoom.doorSwing?.[i];
@@ -667,6 +678,19 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
       computed[roomIdx] = null;
       return failed(er, roomIdx, err);
     }
+  });
+
+  // ── keepWays: the floor in front of a counter that reaches through an opening stays free in the neighbouring room.
+  if (req.keepWays) engineRooms.forEach((kr, ki) => {
+    const placed = computed[ki]?.result.steps[0]?.selected?.placed;
+    if (kr.name !== "Kitchen" || !roomsOut[ki].furnished || !placed) return;
+    const zone = placed.largeCutout as Point2D[];
+    if (Math.abs(polyAreaOf(zone)) - overlapArea(zone, kr.polygon) < 0.05) return;
+    engineRooms.forEach((er, i) => {
+      if (i === ki || er.name === "Kitchen" || overlapArea(zone, er.polygon) < 0.05) return;
+      er.keepClear.push(zone);
+      try { const c = computeRoom(er, i); computed[i] = c; roomsOut[i] = c.out; } catch (err) { computed[i] = null; roomsOut[i] = failed(er, i, err); }
+    });
   });
 
   // ── Compact standard: a room that stayed incomplete may do without a piece that another room of the flat holds.

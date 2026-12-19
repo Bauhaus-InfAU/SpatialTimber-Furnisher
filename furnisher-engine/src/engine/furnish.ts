@@ -34,6 +34,7 @@ import type { PipelineOptions } from "./pipeline";
 import { denseSearch } from "./denseSearch";
 import { getDoorZones } from "./placer";
 import { overlapArea } from "./subtraction";
+import { atWindow, waysKept } from "./way";
 import { scoreRoom } from "./scorer";
 import type { RoomScore } from "./scorer";
 import type { PipelineWithOptions, StepOptions } from "./types";
@@ -149,7 +150,8 @@ export function sortOptionsByScore(
       ];
       const r  = runRoomPipelineAt(room, aptType, sels, opts);
       const rs = scoreRoom(room.name, r);
-      scored.push({ origIdx: oi, score: rs.score });
+      const at = step.allOptions[oi].placed.smallCutout as Point2D[];
+      scored.push({ origIdx: oi, score: rs.score - (room.keepWays && atWindow(room, step.furnitureName, at) ? 5 : 0) });
     }
     scored.sort((a, b) => b.score - a.score || a.origIdx - b.origIdx);
 
@@ -175,6 +177,8 @@ export function isComplete(result: PipelineWithOptions): boolean {
   return result.steps.length > 0 && result.steps.every(s => s.allOptions.length > 0);
 }
 
+const polygonArea = (p: Point2D[]) => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) / 2);
+
 // ─── The ways to furnish a room, in order ────────────────────────────────────
 
 interface Way {
@@ -197,6 +201,7 @@ function waysToFurnish(
   pipeline: Pipeline,
   fallbacks: FallbackSet | null,
   modular = false,
+  area = 0,
 ): Way[] {
   const section  = roomSection(roomName);
   const category = roomNameToCategory(roomName);
@@ -225,7 +230,7 @@ function waysToFurnish(
 
   // b. The fallback pieces of fallbacks.json.
   for (const rule of fallbacks?.rules ?? []) {
-    if (rule.room !== section || !rule.aptTypes.includes(aptType)) continue;
+    if (rule.room !== section || !rule.aptTypes.includes(aptType) || (rule.maxArea !== undefined && area > rule.maxArea)) continue;
     const pieces: FallbackPiece[] = [];
     let missing = false;
     for (const alts of steps) {
@@ -302,7 +307,8 @@ export function searchOtherPositions(
   const base = run([]);
   const n = base.steps.length;
   const pad = (sel: number[]) => [...sel, ...new Array(Math.max(0, n - sel.length)).fill(0)];
-  if (isComplete(base)) { out.selection = pad([]); return out; }
+  const whole = (r: PipelineWithOptions) => isComplete(r) && wayFree(room, r);
+  if (whole(base)) { out.selection = pad([]); return out; }
 
   // `at` is the run with `prefix` fixed and the later steps at their first position.
   const visit = (prefix: number[], at: PipelineWithOptions): number[] | null => {
@@ -320,7 +326,7 @@ export function searchOtherPositions(
       kids.push({ k, r, score: scoreRoom(room.name, r).score });
     }
     kids.sort((a, b) => b.score - a.score || a.k - b.k);
-    const done = kids.find(x => isComplete(x.r));
+    const done = kids.find(x => whole(x.r));
     if (done) return pad([...prefix, done.k]);
     for (const kid of kids) {
       if (out.runs >= runs) { out.exhausted = false; return null; }
@@ -405,13 +411,17 @@ export function withoutBlockedBedsides(room: Room, result: PipelineWithOptions):
   return { ...result, steps };
 }
 
+/** Room.keepWays: the layout leaves one way between all accesses and pieces. */
+const wayFree = (room: Room, r: PipelineWithOptions): boolean =>
+  !room.keepWays || waysKept(room, r.steps.filter(s => s.selected).map(s => s.selected!.placed.smallCutout as Point2D[]));
+
 function layOutRoom(room: Room, aptType: number, opts: FurnishOptions): FurnishedRoom {
   // With the dense search on, a layout whose pieces overlap does not end the search (it would not count as furnished).
-  const done = (r: PipelineWithOptions) => isComplete(r) && (!opts.denseSearch || pieceOverlaps(r).length === 0);
+  const done = (r: PipelineWithOptions) => isComplete(r) && (!opts.denseSearch || pieceOverlaps(r).length === 0) && wayFree(room, r);
   const lib       = opts.library  ?? defaultLibrary;
   const pipeline  = opts.pipeline ?? defaultPipeline;
   const fallbacks = fallbacksFor(opts);
-  const allWays = waysToFurnish(room.name, aptType, lib, pipeline, fallbacks, modularKitchen(room, opts));
+  const allWays = waysToFurnish(room.name, aptType, lib, pipeline, fallbacks, modularKitchen(room, opts), polygonArea(room.polygon));
   const ways = allWays.filter(w => !w.optIn);
   if (room.prefer?.length) {
     const pref = preferredWays(room, aptType, lib, pipeline, ways);
@@ -460,6 +470,7 @@ function layOutRoom(room: Room, aptType: number, opts: FurnishOptions): Furnishe
       const tries: { id: string; label: string; o: FurnishOptions }[] = [
         ...(modularKitchen(room, opts) ? [] : [{ id: "modular-kitchen", label: "counter of 0.6 m modules (as in an open kitchen) instead of a preset block", o: { ...opts, flexibleKitchen: true } }]),
         { id: "kitchenette", label: "kitchenette of three modules (1.80 m: fridge, sink, hob)", o: { ...opts, flexibleKitchen: true, minKitchenModules: 3 } },
+        ...(room.keepWays && aptType === 1 ? [{ id: "pantry", label: "pantry kitchen of two modules in a studio (1.20 m: sink, hob, fridge under the counter)", o: { ...opts, flexibleKitchen: true, minKitchenModules: 2 } }] : []),
       ];
       for (const { id, label, o } of tries) for (const doorSwing of doorSwings(room)) {
         const modular = furnishWith(doorSwing ? { ...room, doorSwing } : room, aptType, o);

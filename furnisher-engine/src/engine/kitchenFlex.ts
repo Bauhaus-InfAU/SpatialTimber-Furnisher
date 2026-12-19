@@ -38,6 +38,7 @@
 import type { Point2D, Room } from "../layout/types";
 import type { PlacementOption, PlacementOptions } from "./types";
 import { pointInPolygon, insetInside, doorWidth } from "./placer";
+import { waysKept } from "./way";
 import { openOverlap, freePassage, type OpenSegment } from "./openKitchen";
 
 // ─── Dimensions ──────────────────────────────────────────────────────────────
@@ -204,14 +205,15 @@ function legModules(
 // ─── Validity ────────────────────────────────────────────────────────────────
 
 /** Fraction of the clearance rectangle that is real floor, sampled on a 3 × 3 grid. */
-function clearanceCoverage(m: Module, poly: Point2D[]): number {
+function clearanceCoverage(m: Module, poly: Point2D[], beyond: Point2D[][] = []): number {
   if (m.blind) return 1;
   let inside = 0;
   for (let i = 0; i < 3; i++) {
     for (let j = 0; j < 3; j++) {
       const u = ((i + 0.5) / 3) * MODULE;
       const v = MODULE + ((j + 0.5) / 3) * CLEARANCE;
-      if (pointInPolygon(at(m.base, m.along, m.into, u, v), poly)) inside++;
+      const p = at(m.base, m.along, m.into, u, v);
+      if (pointInPolygon(p, poly) || beyond.some(b => pointInPolygon(p, b))) inside++;
     }
   }
   return inside / 9;
@@ -222,12 +224,12 @@ function clearanceCoverage(m: Module, poly: Point2D[]): number {
  * of the transition zone survives. `edgePoly` is the room minus door swings, so
  * the footprint test also keeps the counter out of the doorway.
  */
-function validateRun(modules: Module[], edgePoly: Point2D[], collisionPoly: Point2D[]): number | null {
+function validateRun(modules: Module[], edgePoly: Point2D[], collisionPoly: Point2D[], beyond: Point2D[][] = []): number | null {
   let total = 0;
   for (const m of modules) {
     if (!insetInside(m.footprint, edgePoly)) return null;
     if (collisionPoly !== edgePoly && !insetInside(m.footprint, collisionPoly)) return null;
-    total += clearanceCoverage(m, collisionPoly);
+    total += clearanceCoverage(m, collisionPoly, beyond);
   }
   return total / modules.length;
 }
@@ -250,6 +252,7 @@ function openRunOk(
   corner: { c: Point2D; aDir: Point2D; bDir: Point2D } | null,
   collisionPoly: Point2D[],
   openSegs: OpenSegment[],
+  beyond: Point2D[][] = [],
 ): boolean {
   const backs: [Point2D, Point2D][] = modules.map((m) => [m.base, add(m.base, mul(m.along, MODULE))]);
   if (corner) {
@@ -260,7 +263,7 @@ function openRunOk(
     if (openOverlap(p, q, openSegs) > OPEN_BACKING_TOL) return false;
   }
   for (const m of modules) {
-    if (!m.blind && !insetInside(m.clearance, collisionPoly)) return false;
+    if (!m.blind && !(beyond.length ? clearanceCoverage(m, collisionPoly, beyond) > 0.999 : insetInside(m.clearance, collisionPoly))) return false;
   }
   return true;
 }
@@ -298,7 +301,7 @@ function runAnchors(room: Room, a: Point2D, b: Point2D, wallLen: number, runLen:
   }
   // Open kitchens: a wall may be open in part — let runs butt up to the
   // opening from either side, so its closed stretch is usable.
-  for (const [s0, s1] of room.openSegments ?? []) {
+  for (const [s0, s1] of [...(room.openSegments ?? []), ...(room.access ?? []).flat()]) {
     if (Math.abs(dot(sub(s0, a), perp(dir))) > 0.03 || Math.abs(dot(sub(s1, a), perp(dir))) > 0.03) continue;
     const t0 = Math.min(dot(sub(s0, a), dir), dot(sub(s1, a), dir));
     const t1 = Math.max(dot(sub(s0, a), dir), dot(sub(s1, a), dir));
@@ -342,7 +345,7 @@ function joinLegs(
 }
 
 /** Exported for tests. */
-export function enumerateRuns(room: Room, count: number, opts: PlacementOptions): Run[] {
+export function enumerateRuns(room: Room, count: number, opts: PlacementOptions, beyond: Point2D[][] = []): Run[] {
   const poly = room.polygon;
   const n = poly.length;
   const edgePoly = opts.edgePolygon ?? poly;
@@ -352,7 +355,7 @@ export function enumerateRuns(room: Room, count: number, opts: PlacementOptions)
   const openSegs = room.openSegments ?? [];
   const open = !!room.openKitchen || openSegs.length > 0;
   const openOk = (mods: Module[], corner: { c: Point2D; aDir: Point2D; bDir: Point2D } | null) =>
-    openRunOk(mods, corner, collisionPoly, openSegs) && passageOk(openSegs, mods.map((m) => m.footprint));
+    openRunOk(mods, corner, collisionPoly, openSegs, beyond) && passageOk(openSegs, mods.map((m) => m.footprint));
 
   // ── Straight runs: one wall, anchored flush / centred / beside a doorway ──
   for (let i = 0; i < n; i++) {
@@ -365,7 +368,7 @@ export function enumerateRuns(room: Room, count: number, opts: PlacementOptions)
     for (const anchor of runAnchors(room, a, b, wallLen, runLen)) {
       const start = add(a, mul(dir, anchor));
       const modules = legModules(start, dir, into, count, false, room);
-      const ratio = validateRun(modules, edgePoly, collisionPoly);
+      const ratio = validateRun(modules, edgePoly, collisionPoly, beyond);
       if (ratio === null) continue;
       if (open && !openOk(modules, null)) continue;
       runs.push({
@@ -407,7 +410,7 @@ export function enumerateRuns(room: Room, count: number, opts: PlacementOptions)
       const legA = legModules(c, aDir, aNormal, aCount, true, room);
       const legB = legModules(c, bDir, bNormal, bCount, true, room);
       const modules = joinLegs(legA, legB, c, aDir, aNormal, bDir, bNormal);
-      const ratio = validateRun(modules, edgePoly, collisionPoly);
+      const ratio = validateRun(modules, edgePoly, collisionPoly, beyond);
       if (ratio === null) continue;
       if (open && !openOk(modules, { c, aDir, bDir })) continue;
       runs.push({
@@ -540,6 +543,8 @@ export function assignAppliances(modules: Module[]): Assignment | null {
   const n = modules.length;
   const usable: number[] = [];
   for (let i = 0; i < n; i++) if (!modules[i].blind) usable.push(i);
+  // A pantry kitchen of two modules: sink and hob, the fridge under the counter.
+  if (n === 2 && usable.length === 2) return { fridge: -1, sink: modules[1].atWindow ? 1 : 0, hob: modules[1].atWindow ? 0 : 1, score: 0 };
   if (usable.length < 3) return null;
 
   let best: Assignment | null = null;
@@ -893,11 +898,19 @@ export function getFlexibleKitchenPlacements(
   // lower-ranked alternatives (size always ranks first).
   let best = 0;
   const floor = () => (open ? best - 1 : best);
-  for (const minRatio of open ? [0.999] : [0.999, 0.5]) {
+  // With keepWays a small kitchen may have the free floor in front of its counter beyond an opening; the neighbouring
+  // room keeps it clear (apartment.ts). Tried only when nothing fits on the kitchen's own floor.
+  const past: Point2D[][] = room.keepWays ? [...segs, ...(room.access ?? []).flat()].map(([a, b]) => {
+    const out = mul(inwardNormal(a, b, room.polygon), -(MODULE + CLEARANCE)), inn = mul(out, -0.05);
+    return [add(a, inn), add(b, inn), add(b, out), add(a, out)];
+  }) : [];
+  const passes: { minRatio: number; beyond: Point2D[][] }[] = [{ minRatio: 0.999, beyond: [] }, ...(past.length ? [{ minRatio: 0.999, beyond: past }] : []), ...(open ? [] : [{ minRatio: 0.5, beyond: [] }])];
+  for (const { minRatio, beyond } of passes) {
     for (let count = target + 1; count >= minModules; count--) {
       if (best > 0 && count < floor()) break;
       const seen = new Set<string>();
-      for (const run of enumerateRuns(room, count, opts)) {
+      for (const run of enumerateRuns(room, count, opts, beyond)) {
+        if (room.keepWays && !waysKept(room, [runOutline(run, MODULE)])) continue;
         if (run.clearanceRatio < minRatio) continue;
         const usable = usableModules(run);
         if (usable > target) continue;

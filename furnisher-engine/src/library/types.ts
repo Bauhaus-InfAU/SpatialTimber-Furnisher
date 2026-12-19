@@ -58,6 +58,8 @@ export interface FallbackRule {
   /** Pipeline section the rule applies to ("Bathroom", "Children", "Kitchen", ...). */
   room:     string;
   aptTypes: number[];
+  /** Set: only for rooms up to this floor area (m²). */
+  maxArea?:  number;
   /** Regular furniture name (any alternative of a step) → the piece used instead. */
   replace:  Record<string, FallbackPieceRef>;
   label:    string;

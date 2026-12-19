@@ -31,7 +31,21 @@ interface BatchRequest {
   aptType?: number;
   flexibleKitchen?: boolean;
   doorSwingArc?: boolean;
+  /** The standard of 2026-12-19 as one switch: doorSwingArc, denseSearch, compactStandard and keepWays together. */
+  realFlats?: boolean;
+  denseSearch?: boolean;
+  compactStandard?: boolean;
+  keepWays?: boolean;
 }
+
+/** The request flags of the engine; the three newer ones only when asked for. */
+const flagsOf = (req: BatchRequest) => ({
+  flexibleKitchen: req.flexibleKitchen,
+  doorSwingArc: req.doorSwingArc ?? (req.realFlats || undefined),
+  ...((req.denseSearch ?? req.realFlats) ? { denseSearch: true } : {}),
+  ...((req.compactStandard ?? req.realFlats) ? { compactStandard: true } : {}),
+  ...((req.keepWays ?? req.realFlats) ? { keepWays: true } : {}),
+});
 
 // ─── CLI args ────────────────────────────────────────────────────────────────
 
@@ -116,10 +130,12 @@ function perturbRequest(req: BatchRequest, f: (p: Pt) => Pt) {
       ...r,
       polygon: r.polygon.map(p => f(p as Pt)),
       ...(r.windows ? { windows: r.windows.map(p => f(p as Pt)) } : {}),
+      ...(r.doors ? { doors: r.doors.map(p => f(p as Pt)) } : {}),
+      ...(r.access ? { access: r.access.map(side => side.map(([a, b]): [Pt, Pt] => [f(a as Pt), f(b as Pt)])) } : {}),
     })),
     doors: req.doors?.map(d => f(d)),
     aptType: req.aptType,
-    flexibleKitchen: req.flexibleKitchen, doorSwingArc: req.doorSwingArc,
+    ...flagsOf(req),
   };
 }
 
@@ -176,7 +192,7 @@ async function main() {
       // Attempt 0: original request. aptType only depends on room names, so
       // the value from attempt 0 stays valid across retries.
       const res0 = processRequest({
-        rooms: req.rooms, doors: req.doors, aptType: req.aptType, flexibleKitchen: req.flexibleKitchen, doorSwingArc: req.doorSwingArc,
+        rooms: req.rooms, doors: req.doors, aptType: req.aptType, ...flagsOf(req),
       });
 
       // Retry ladder: on per-room errors, re-run the whole request with small
@@ -237,6 +253,7 @@ async function main() {
           ...(recovered ? { recovered } : {}),
           ...(room.openKitchen ? { openKitchen: true } : {}),
           ...(room.fallback ? { fallback: room.fallback } : {}),
+          ...(room.shared ? { shared: room.shared } : {}),
           ...(room.missingOptional ? { missingOptional: room.missingOptional } : {}),
           ...(room.overlaps ? { overlaps: room.overlaps } : {}),
           stepScores: room.stepScores,

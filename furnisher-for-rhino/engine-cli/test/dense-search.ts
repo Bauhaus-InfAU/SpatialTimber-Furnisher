@@ -1,6 +1,7 @@
 // Tests of the dense search and the standard of real flats (engine/denseSearch.ts, furnish.ts). Run by test/dense-search.mjs.
 import { furnishApartment, type ApartmentRequest, type RoomOut } from "../../../furnisher-engine/src/engine/apartment";
 import { convexSharedArea, denseSearch, wayTester } from "../../../furnisher-engine/src/engine/denseSearch";
+import { waysKept } from "../../../furnisher-engine/src/engine/way";
 import { getDoorZones, insetInside } from "../../../furnisher-engine/src/engine/placer";
 import type { Point2D, Room } from "../../../furnisher-engine/src/layout/types";
 
@@ -90,6 +91,30 @@ const one = (name: string, polygon: Point2D[], doors: Point2D[], aptType: number
   const all = furnishApartment({ rooms: [room], doors, aptType: 3, doorSwingArc: true }).rooms[0];
   const own = furnishApartment({ rooms: [{ ...room, doors: [doors[0]] }], doors, aptType: 3, doorSwingArc: true }).rooms[0];
   check("own doors", all.doors.length === 2 && own.doors.length === 1);
+}
+
+// 7. keepWays (2026-12-19, after Reinhard König's review of 58 furnished plans): no piece stands across a side without a wall.
+{
+  const std: Partial<ApartmentRequest> = { denseSearch: true, compactStandard: true };
+  const kitchenPoly = rect(1.3, 2.4), side: [Point2D, Point2D] = [[1.3, 0], [1.3, 2.4]];
+  const roomPoly = rect(3.2, 4).map(([x, y]) => [x + 1.3, y] as Point2D), back: [Point2D, Point2D] = [[1.3, 0], [1.3, 2.4]];
+  const req = (keepWays: boolean) => furnishApartment({ aptType: 1, doorSwingArc: true, ...std, keepWays, rooms: [
+    { name: "Kitchen", polygon: kitchenPoly, doors: [], access: [[side]] },
+    { name: "Bedroom", polygon: roomPoly, doors: [[3, 4]], windows: [[4.5, 2]], access: [[back]] }] }).rooms;
+  const boxes = (r: { steps: { smallBbox: Point2D[] }[] }) => r.steps.map(s => s.smallBbox);
+  const [k, b] = req(true);
+  check("keepWays: kitchen and room furnished", k.furnished && b.furnished, [k.fallback, b.fallback]);
+  const kr: Room = { name: "Kitchen", polygon: kitchenPoly, doors: [], access: [[side]] }, br: Room = { name: "Bedroom", polygon: roomPoly, doors: [[3, 4]], access: [[back]] };
+  check("keepWays: way kept in both", waysKept(kr, boxes(k)) && waysKept(br, boxes(b)));
+  const across: Point2D[][] = [[[0.7, 0], [1.3, 0], [1.3, 2.4], [0.7, 2.4]]];
+  check("a counter across the opening is refused", !waysKept(kr, across));
+  check("a counter on the wall opposite is accepted", waysKept(kr, [[[0, 0], [0.6, 0], [0.6, 2.4], [0, 2.4]]]));
+  // A bathtub across a narrow bathroom cuts off the washbasin behind it.
+  const bath: Room = { name: "Bathroom", polygon: rect(1.7, 3), doors: [[0.5, 0]] };
+  const tub: Point2D[] = [[0, 1.2], [1.7, 1.2], [1.7, 1.9], [0, 1.9]], basin: Point2D[] = [[0.5, 2.6], [1.1, 2.6], [1.1, 3], [0.5, 3]];
+  check("a bathtub may not cut off the washbasin", !waysKept(bath, [tub, basin]) && waysKept(bath, [tub]));
+  const single = (w: number, h: number) => one("Bedroom", rect(w, h), [[0.5, 0]], 1, { ...std, keepWays: true }).fallback?.id;
+  check("a single bed only in a small main bedroom", single(1.9, 5.5) === "bedroom-single-bed" && single(1.9, 8) !== "bedroom-single-bed", [single(1.9, 5.5), single(1.9, 8)]);
 }
 
 process.exitCode = failed ? 1 : 0;

@@ -2,7 +2,7 @@
 
 Monorepo for the SpatialTimber automatic furniture placement system. The repo has three parts:
 
-> Coding agents: start with [`AGENTS.md`](AGENTS.md). What changed on 2026-11-24 (shower for small bathrooms, smaller fallback pieces, one furnishing logic for app and CLI, the apartment score): [`docs/2026-11-24-update.md`](docs/2026-11-24-update.md).
+> Coding agents: start with [`AGENTS.md`](AGENTS.md). What changed on 2026-11-24 (shower for small bathrooms, smaller fallback pieces, one furnishing logic for app and CLI, the apartment score): [`docs/2026-11-24-update.md`](docs/2026-11-24-update.md). To furnish nearly every real flat (switch `realFlats`, 2026-12-19): [`docs/2026-12-19-real-flats.md`](docs/2026-12-19-real-flats.md).
 
 | Folder | Role |
 |---|---|
