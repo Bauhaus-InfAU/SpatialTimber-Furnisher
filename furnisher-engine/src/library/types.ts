@@ -53,6 +53,8 @@ export type FallbackPieceRef = string | { name: string; aptType: number };
 
 export interface FallbackRule {
   id:       string;
+  /** Set: the rule is used only when FurnishOptions.oneSizeSmaller is on, after every other way. */
+  optIn?:   boolean;
   /** Pipeline section the rule applies to ("Bathroom", "Children", "Kitchen", ...). */
   room:     string;
   aptTypes: number[];

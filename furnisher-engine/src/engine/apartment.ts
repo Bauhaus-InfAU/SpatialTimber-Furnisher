@@ -81,6 +81,13 @@ export interface ApartmentRequest {
    * Default false: the square, as before. (2026-11-27, compact Swiss bathrooms of Swiss Dwellings.)
    */
   doorSwingArc?: boolean;
+  /**
+   * Rooms that stay incomplete are tried again with the same pieces at (nearly) every position
+   * (furnish.ts, FurnishOptions.denseSearch; 2026-12-19). Default false: as before.
+   */
+  denseSearch?: boolean;
+  /** The softer standard of FurnishOptions.oneSizeSmaller (2026-12-19). Default false. */
+  oneSizeSmaller?: boolean;
 }
 
 export interface VariantGroup {
@@ -147,6 +154,8 @@ export interface RoomOut {
   steps: StepOut[];
   doors: DoorOut[];
   warnings: string[];
+  /** Present (true) when only the dense search found the layout (ApartmentRequest.denseSearch). */
+  dense?: true;
   /** Present when the room needed a fallback (see FallbackOut). */
   fallback?: FallbackOut;
   /** Present when the room did without an optional step (fallbacks.json `optional`, e.g. no dining table in a 1-room apartment). */
@@ -441,6 +450,8 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
   const pipelineOpts: FurnishOptions = {
     flexibleKitchen: opts.flexibleKitchen ?? req.flexibleKitchen === true,
     polygonSimplified: true,
+    ...(req.denseSearch ? { denseSearch: true } : {}),
+    ...(req.oneSizeSmaller ? { oneSizeSmaller: true } : {}),
     ...(opts.library ? { library: opts.library } : {}),
     ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
     ...(opts.fallbacks !== undefined ? { fallbacks: opts.fallbacks } : {}),
@@ -488,7 +499,7 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
     // When the user picks a non-zero sorted index for step i, we must re-run the
     // pipeline from step i+1 to get the correct downstream options in the space
     // left by the user's chosen placement — exactly as the app does.
-    if (hasUserSel) {
+    if (hasUserSel && !furnishedRoom.dense) {
       // Resolve raw input to sorted flat indices per step.
       const userSortedIdx: number[] = result.steps.map((s, i) => {
         let k: number;
@@ -600,6 +611,7 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
       steps,
       doors,
       warnings: [...open.warnings, ...result.warnings],
+      ...(furnishedRoom.dense ? { dense: true as const } : {}),
       ...(fallbackOut ? { fallback: fallbackOut } : {}),
       ...(missingOptional ? { missingOptional } : {}),
       ...(overlaps.length ? { overlaps } : {}),

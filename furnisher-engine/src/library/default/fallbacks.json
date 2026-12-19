@@ -153,6 +153,153 @@
         "Bed": "Bed160"
       },
       "label": "double bed 1.60 m wide with 0.60 m beside it (instead of 2.00 m with 0.80 m)"
+    },
+    {
+      "id": "sofa-of-type-3",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        4
+      ],
+      "replace": {
+        "Sofa": {
+          "name": "Sofa",
+          "aptType": 3
+        }
+      },
+      "label": "sofa group of the next smaller apartment type (3 instead of 4)"
+    },
+    {
+      "id": "dining-of-type-3",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        4
+      ],
+      "replace": {
+        "Dining": {
+          "name": "Dining",
+          "aptType": 3
+        }
+      },
+      "label": "dining table of the next smaller apartment type (3 instead of 4)"
+    },
+    {
+      "id": "living-of-type-3",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        4
+      ],
+      "replace": {
+        "Sofa": {
+          "name": "Sofa",
+          "aptType": 3
+        },
+        "Dining": {
+          "name": "Dining",
+          "aptType": 3
+        }
+      },
+      "label": "sofa group and dining table of the next smaller apartment type (3 instead of 4)"
+    },
+    {
+      "id": "sofa-of-type-2",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        3
+      ],
+      "replace": {
+        "Sofa": {
+          "name": "Sofa",
+          "aptType": 2
+        }
+      },
+      "label": "sofa group of the next smaller apartment type (2 instead of 3)"
+    },
+    {
+      "id": "dining-of-type-2",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        3
+      ],
+      "replace": {
+        "Dining": {
+          "name": "Dining",
+          "aptType": 2
+        }
+      },
+      "label": "dining table of the next smaller apartment type (2 instead of 3)"
+    },
+    {
+      "id": "living-of-type-2",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        3
+      ],
+      "replace": {
+        "Sofa": {
+          "name": "Sofa",
+          "aptType": 2
+        },
+        "Dining": {
+          "name": "Dining",
+          "aptType": 2
+        }
+      },
+      "label": "sofa group and dining table of the next smaller apartment type (2 instead of 3)"
+    },
+    {
+      "id": "sofa-of-type-1",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        2
+      ],
+      "replace": {
+        "Sofa": {
+          "name": "Sofa",
+          "aptType": 1
+        }
+      },
+      "label": "sofa group of the next smaller apartment type (1 instead of 2)"
+    },
+    {
+      "id": "dining-of-type-1",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        2
+      ],
+      "replace": {
+        "Dining": {
+          "name": "Dining",
+          "aptType": 1
+        }
+      },
+      "label": "dining table of the next smaller apartment type (1 instead of 2)"
+    },
+    {
+      "id": "living-of-type-1",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        2
+      ],
+      "replace": {
+        "Sofa": {
+          "name": "Sofa",
+          "aptType": 1
+        },
+        "Dining": {
+          "name": "Dining",
+          "aptType": 1
+        }
+      },
+      "label": "sofa group and dining table of the next smaller apartment type (1 instead of 2)"
     }
   ]
 }

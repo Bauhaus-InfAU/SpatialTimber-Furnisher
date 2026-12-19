@@ -31,6 +31,7 @@ import { defaultLibrary, defaultPipeline, defaultFallbacks } from "../library/lo
 import { findFurnitureByName, resolveStep, resolveStepNearestType, roomNameToCategory } from "../library/lookup";
 import { runRoomPipelineAt } from "./pipeline";
 import type { PipelineOptions } from "./pipeline";
+import { denseSearch } from "./denseSearch";
 import { scoreRoom } from "./scorer";
 import type { RoomScore } from "./scorer";
 import type { PipelineWithOptions, StepOptions } from "./types";
@@ -49,6 +50,19 @@ export interface FurnishOptions extends PipelineOptions {
    * furnishing; default SEARCH_RUNS, 0 = no search).
    */
   searchRuns?: number;
+  /**
+   * When every way of furnishing leaves the room incomplete, try the same ways
+   * again with the pieces at (nearly) every position (denseSearch.ts). Default
+   * false. Rooms that are complete without it are never changed.
+   */
+  denseSearch?: boolean;
+  /**
+   * A softer standard, default false: a room that stays incomplete after every
+   * other way may take the living-room pieces of the next smaller apartment
+   * type (the rules of fallbacks.json marked `optIn`), a closed kitchen the
+   * modular counter of open kitchens. Each costs the fallback's points.
+   */
+  oneSizeSmaller?: boolean;
 }
 
 /** How a room that its regular pieces leave incomplete was furnished. */
@@ -73,6 +87,8 @@ export interface FurnishedRoom {
   fallback:       RoomFallback | null;
   /** The pipeline options of the chosen way, for re-running the room (e.g. with another selection). */
   options:        FurnishOptions;
+  /** Set when the dense search found the layout: `selection` then does not reproduce it through runRoomPipelineAt. */
+  dense?:         true;
 }
 
 // ─── Section lookup ───────────────────────────────────────────────────────────
@@ -152,6 +168,8 @@ export function isComplete(result: PipelineWithOptions): boolean {
 // ─── The ways to furnish a room, in order ────────────────────────────────────
 
 interface Way {
+  /** A rule marked `optIn` (FurnishOptions.oneSizeSmaller): tried after every other way. */
+  optIn?:   boolean;
   pieces:   FallbackPiece[] | undefined;
   fallback: RoomFallback | null;
 }
@@ -212,6 +230,7 @@ function waysToFurnish(
     }
     if (missing || !pieces.length) continue;
     ways.push({
+      ...(rule.optIn ? { optIn: true } : {}),
       pieces,
       fallback: { id: rule.id, label: rule.label, penaltyPoints: fallbacks!.penaltyPoints, pieces },
     });
@@ -326,7 +345,8 @@ export function furnishRoom(room: Room, aptType: number, opts: FurnishOptions = 
   const lib       = opts.library  ?? defaultLibrary;
   const pipeline  = opts.pipeline ?? defaultPipeline;
   const fallbacks = fallbacksFor(opts);
-  const ways = waysToFurnish(room.name, aptType, lib, pipeline, fallbacks, modularKitchen(room, opts));
+  const allWays = waysToFurnish(room.name, aptType, lib, pipeline, fallbacks, modularKitchen(room, opts));
+  const ways = allWays.filter(w => !w.optIn);
   if (room.prefer?.length) {
     const pref = preferredWays(room, aptType, lib, pipeline, ways);
     if (pref) return furnishPreferred(room, aptType, opts, pref);
@@ -339,13 +359,41 @@ export function furnishRoom(room: Room, aptType: number, opts: FurnishOptions = 
   const regular = furnishWith(room, aptType, optionsOf(ways[0]));
   if (isComplete(regular.result)) return { ...regular, fallback: null, options: optionsOf(ways[0]) };
   const runs = opts.searchRuns ?? SEARCH_RUNS;
-  for (const way of ways) {
-    const wayOpts = optionsOf(way);
-    const ranked = way === ways[0] ? regular : furnishWith(room, aptType, wayOpts);
-    if (isComplete(ranked.result)) return { ...ranked, fallback: way.fallback, options: wayOpts };
-    if (runs > 0) {
-      const found = searchOtherPositions(room, aptType, wayOpts, runs).selection;
-      if (found) return { ...attemptAt(room, aptType, wayOpts, found), fallback: way.fallback, options: wayOpts };
+  const tryWays = (list: Way[]): FurnishedRoom | null => {
+    for (const way of list) {
+      const wayOpts = optionsOf(way);
+      const ranked = way === ways[0] ? regular : furnishWith(room, aptType, wayOpts);
+      if (isComplete(ranked.result)) return { ...ranked, fallback: way.fallback, options: wayOpts };
+      if (runs > 0) {
+        const found = searchOtherPositions(room, aptType, wayOpts, runs).selection;
+        if (found) return { ...attemptAt(room, aptType, wayOpts, found), fallback: way.fallback, options: wayOpts };
+      }
+    }
+    if (!opts.denseSearch) return null;
+    for (const way of list) {
+      const wayOpts = optionsOf(way);
+      const result = denseSearch(room, aptType, wayOpts);
+      if (!result) continue;
+      const zero = result.steps.map(() => 0);
+      return { result, selection: zero, bestGenIndices: zero, sortedToGen: result.steps.map(s => s.allOptions.map((_, k) => k)),
+               fallback: way.fallback, options: wayOpts, dense: true };
+    }
+    return null;
+  };
+  const standard = tryWays(ways);
+  if (standard) return standard;
+  if (opts.oneSizeSmaller) {
+    const smaller = tryWays(allWays.filter(w => w.optIn));
+    if (smaller) return smaller;
+    if (roomNameToCategory(room.name) === "Kitchen" && !modularKitchen(room, opts)) {
+      const modOpts: FurnishOptions = { ...opts, flexibleKitchen: true };
+      const modular = furnishWith(room, aptType, modOpts);
+      if (isComplete(modular.result)) {
+        return { ...modular, options: modOpts, fallback: {
+          id: "modular-kitchen", label: "counter of 0.6 m modules (as in an open kitchen) instead of a preset block",
+          penaltyPoints: fallbacks?.penaltyPoints ?? 0, pieces: [],
+        } };
+      }
     }
   }
   return { ...regular, fallback: null, options: optionsOf(ways[0]) };

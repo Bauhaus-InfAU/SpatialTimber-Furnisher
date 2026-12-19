@@ -562,7 +562,7 @@ function transformPoint(pt: Point2D, src: Frame2D, tgt: Frame2D): Point2D {
 
 /** A variant is placed at a room corner when its guiding line is a corner
  *  (3+ points: arm-end → corner → arm-end) rather than a single wall segment. */
-function isCornerVariant(variant: FurnitureVariant): boolean {
+export function isCornerVariant(variant: FurnitureVariant): boolean {
   return variant.linePlacement.points.length >= 3;
 }
 
@@ -578,7 +578,7 @@ function isCornerVariant(variant: FurnitureVariant): boolean {
  * guiding line. Mirrors of a symmetric variant reproduce the original placement
  * and are removed later by `dedupePlacements`.
  */
-function mirrorVariant(variant: FurnitureVariant): FurnitureVariant {
+export function mirrorVariant(variant: FurnitureVariant): FurnitureVariant {
   const pts = variant.linePlacement.points;
   let mirrored: Point2D[];
   if (pts.length >= 3) {
@@ -671,7 +671,7 @@ export function insetInside(pts: Point2D[], poly: Point2D[]): boolean {
  * the footprint (bboxSmall) must fit the edge polygon and the clearance zone
  * (bboxBig) must fit the collision polygon.
  */
-function placeCornerVariant(
+export function placeCornerVariant(
   room: Room,
   entry: FurnitureEntry,
   variant: FurnitureVariant,
@@ -1112,6 +1112,37 @@ function placeLineVariant(
   }
 
   return options;
+}
+
+/**
+ * A straight-line variant with the start of its guiding line at `start`, running
+ * along `dir`, its body on the side of `normal` (no check whatsoever; the dense
+ * search does its own). With `mirror` the piece is laid out left-right flipped.
+ * (placeLineVariant's mirrorVariant does not flip a straight-line variant: the
+ * reversed guiding line also reverses the target frame, the footprint comes out
+ * the same and is dropped as a duplicate.)
+ */
+export function placeOnLine(
+  entry: FurnitureEntry, variant: FurnitureVariant, vi: number,
+  start: Point2D, dir: Point2D, normal: Point2D, wallSegment: [Point2D, Point2D], mirror = false,
+): PlacementOption {
+  const src = getSourceFrame(variant);
+  const lp = variant.linePlacement.points;
+  const handed = (src.xAxis[0] * src.yAxis[1] - src.xAxis[1] * src.yAxis[0]) * (dir[0] * normal[1] - dir[1] * normal[0]);
+  const tgt: Frame2D = (handed < 0) !== mirror
+    ? { origin: add(start, scalePt(dir, segmentLength(lp[0] as Point2D, lp[1] as Point2D))), xAxis: scalePt(dir, -1), yAxis: normal }
+    : { origin: start, xAxis: dir, yAxis: normal };
+  const tp = (p: Point2D) => transformPoint(p, src, tgt);
+  const small = variant.bboxSmall.points.map(p => tp(p as Point2D));
+  const big = variant.bboxBig.points.map(p => tp(p as Point2D));
+  return {
+    variantIndex: vi,
+    placed: {
+      name: `${entry.furnitureName} — V${vi + 1}`,
+      transformedGeometry: variant.geometry.map(geo => ({ closed: geo.closed, points: geo.points.map(p => tp(p as Point2D)) })),
+      transformedBbox: big, transformedSmallBbox: small, wallSegment, smallCutout: small, largeCutout: big,
+    },
+  };
 }
 
 // ─── Public API ──────────────────────────────────────────────────────────────

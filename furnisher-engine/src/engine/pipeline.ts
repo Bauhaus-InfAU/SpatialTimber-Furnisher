@@ -20,7 +20,7 @@ import { getFlexibleKitchenPlacements, passageOk } from "./kitchenFlex";
 import { backsOntoOpening, polySegDist } from "./openKitchen";
 
 /** A freestanding living-room piece keeps this far (metres) off a kitchen opening. */
-const MOUTH_CLEAR = 0.6;
+export const MOUTH_CLEAR = 0.6;
 import { subtractPolygon } from "./subtraction";
 
 export type { PipelineStep, PipelineResult, StepOptions, PipelineWithOptions };
@@ -56,7 +56,7 @@ export interface PipelineOptions {
 //
 // Pieces in this set bypass the walls_must filter and can stand freely on any
 // edge of the current polygon (e.g. a dining table in the living room).
-const FREESTANDING_FURNITURE = new Set<string>(["Dining"]);
+export const FREESTANDING_FURNITURE = new Set<string>(["Dining"]);
 
 // ─── Section lookup ───────────────────────────────────────────────────────────
 
