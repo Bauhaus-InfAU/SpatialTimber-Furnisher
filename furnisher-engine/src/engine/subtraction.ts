@@ -123,6 +123,12 @@ export function subtractPolygon(poly: Point2D[], cutout: Point2D[]): Point2D[] {
   return pickLargest(result);
 }
 
+/** Area (m²) of `poly` that lies inside `zone`. */
+export function overlapArea(poly: Point2D[], zone: Point2D[]): number {
+  const area = (mp: MultiPolygon) => mp.reduce((s, p) => s + p.reduce((a, r, i) => a + (i ? -1 : 1) * Math.abs(ringSignedArea(r)), 0), 0);
+  return Math.abs(ringSignedArea(poly as Ring)) - area(difference(toClipPoly(poly), toClipPoly(zone)));
+}
+
 /**
  * Subtract several cutouts from `poly` and return the outer ring of EVERY
  * resulting polygon (not just the largest). Needed when a cut can split one

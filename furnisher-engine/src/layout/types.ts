@@ -7,6 +7,8 @@ export interface Segment {
   end:   Point2D;
 }
 
+export type DoorSwing = "near" | "far" | "out";
+
 // ─── Room ─────────────────────────────────────────────────────────────────────
 
 export type RoomName =
@@ -46,6 +48,14 @@ export interface Room {
    * Set from the request's `doorSwingArc` (2026-11-27, compact Swiss bathrooms).
    */
   doorArc?: boolean;
+  /**
+   * How each door opens (same order as `doors`): "near" = hinge at the jamb nearer a room corner (default), "far" = hinge
+   * at the other jamb, "out" = the leaf opens out of the room or slides (DOOR_OUT_DEPTH stays free behind it).
+   * Set by the dense search (2026-12-19): a floor plan fixes where a door is, not which way it opens.
+   */
+  doorSwing?: DoorSwing[];
+  /** Width of this room's doors (m); default: doorWidth(name). Set to 0.7 for bathrooms and WCs by the compact standard. */
+  doorLeaf?: number;
   /**
    * Alternatives to try first for a step that has several ("Bathtube | Shower"), matched by name prefix:
    * ["Bathtube"] for a bathroom that has a tub in the source plan, ["Shower"] for one with a shower.

@@ -153,22 +153,56 @@ FALLBACKS = [
     ([4], "WC", "Sinc", "SincCH",
      {"all": lambda v: w([0, 0.44, 1.15], [0, 0.44, 1.12])(u([0, 0.2, 0.7, 0.9], [0, 0.08, 0.58, 0.66])(v))},
      "washbasin with 0.08 m free beside it and 0.68 m in front"),
+    # Smallest bathroom and WC pieces (2026-12-19, opt-in rules of fallbacks.json): measured on the real fixtures of 518
+    # Swiss flats (development part of the KREMLAS floor plan study, Swiss Dwellings v3.0.0): WC washbasin p25 0.48 x 0.32 m,
+    # bathroom washbasin p10 0.51 x 0.39 m, toilet length p10 0.54 m, free width beside a toilet p10 0.08 / 0.15 m and beside
+    # a basin p10 0.05 / 0.12 m. 0.55 m are kept free in front of each. The free areas of two pieces may overlap.
+    ([1, 2, 3, 4], "Bathroom", "Toilet", "ToiletMin",
+     {"all": lambda v: w([0, 0.6, 1.2], [0, 0.55, 1.1])(u([0, 0.25, 0.65, 0.9], [0, 0.1, 0.5, 0.6])(v))},
+     "WC 0.55 m deep with 0.10 m free beside it and 0.55 m in front (free area 0.60 x 1.10 m)"),
+    ([1, 2, 3, 4], "Bathroom", "Sinc", "SincMin",
+     {"all": lambda v: w([0, 0.44, 1.15], [0, 0.4, 0.95])(u([0, 0.2, 0.7, 0.9], [0, 0.05, 0.55, 0.6])(v))},
+     "washbasin 0.50 x 0.40 m with 0.05 m free beside it and 0.55 m in front"),
+    # Single bed 2.00 x 0.90 m with 0.60 m beside it, for small rooms (2026-12-19, opt-in): real second bedrooms of 6 to
+    # 9 m2 hold a single bed, not the 1.00 m bed with 0.85 m at its end. (destination category from source category)
+    ([3, 4], "Children", "Bed", "BedSingle",
+     {"all": lambda v: w([0, 0.05, 1.05, 1.9], [0, 0.05, 0.95, 1.55])(u([0, 0.85, 2.95, 3.0], [0, 0.05, 2.05, 2.1])(v))},
+     "single bed 2.00 x 0.90 m with 0.60 m beside it"),
+    ([2, 3, 4], ("Bedroom", "Children"), "Bed", "BedSingle",
+     {"all": lambda v: w([0, 0.05, 1.05, 1.9], [0, 0.05, 0.95, 1.55])(u([0, 0.85, 2.95, 3.0], [0, 0.05, 2.05, 2.1])(v))},
+     "single bed 2.00 x 0.90 m with 0.60 m beside it"),
+    # Tub p5 1.47 x 0.62 m, shower p5 to p10 0.67 to 0.71 m.
+    ([3, 4], "Bathroom", "Bathtube", "BathtubeMin",
+     {"all": lambda v: w([0, 0.75, 0.9], [0, 0.65, 0.8])(u([0, 1.7], [0, 1.45])(v))},
+     "bathtub 1.45 x 0.65 m"),
+    ([1, 2, (3, 2), (4, 2)], "Bathroom", "Shower", "ShowerMin",
+     {"all": lambda v: w([0, 0.9, 1.275], [0, 0.7, 1.05])(u([0, 0.9], [0, 0.7])(v))},
+     "shower 0.70 x 0.70 m"),
+    ([4], "WC", "Toilet", "ToiletMin",
+     {"all": lambda v: w([0, 0.6, 1.2], [0, 0.55, 1.1])(u([0, 0.25, 0.65, 0.9], [0, 0.1, 0.5, 0.6])(v))},
+     "WC 0.55 m deep with 0.10 m free beside it and 0.55 m in front (free area 0.60 x 1.10 m)"),
+    ([4], "WC", "Sinc", "SincMin",
+     {"all": lambda v: w([0, 0.44, 1.15], [0, 0.32, 0.87])(u([0, 0.2, 0.7, 0.9], [0, 0.05, 0.5, 0.55])(v))},
+     "hand basin 0.45 x 0.32 m with 0.05 m free beside it and 0.55 m in front"),
 ]
 
 
 def main():
     written = []
     for types, cat, src, new, edits, desc in FALLBACKS:
+        cat, cs = cat if isinstance(cat, tuple) else (cat, cat)
         for t in types:
             t, ts = t if isinstance(t, tuple) else (t, t)
-            path = os.path.join(JSONS_DIR, f"{ts}_{cat}_{src}.json")
+            if cs != cat:
+                ts = max(3, ts)                       # children's pieces exist for types 3 and 4
+            path = os.path.join(JSONS_DIR, f"{ts}_{cs}_{src}.json")
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
-            assert data["furnitureName"] == src and data["category"] == cat and data["apartmentType"] == ts, path
+            assert data["furnitureName"] == src and data["category"] == cs and data["apartmentType"] == ts, path
             out = copy.deepcopy(data)
-            out["apartmentType"] = t
+            out["apartmentType"], out["category"] = t, cat
             for piece in out["pieces"]:
-                piece["apartmentType"] = t
+                piece["apartmentType"], piece["category"] = t, cat
             out["furnitureName"] = new
             out["fallbackOf"] = src
             out["description"] = desc

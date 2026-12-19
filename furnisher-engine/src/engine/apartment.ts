@@ -31,6 +31,7 @@ import { runRoomPipelineAt } from "./pipeline";
 import { furnishRoom, scoreFurnishedRoom, sortOptionsByScore, summarizeApartment, fallbacksFor } from "./furnish";
 import type { FurnishOptions, RoomFallback, ApartmentSummary } from "./furnish";
 import type { FallbackSet } from "../library/types";
+import { defaultPipeline } from "../library/loader";
 import { detectOpenKitchens, openKitchenHint, isOpenKitchenName, splitPassages } from "./openKitchen";
 import type { OpenKitchenResult } from "./openKitchen";
 import { planKitchenBars } from "./kitchenBar";
@@ -55,6 +56,11 @@ export interface RoomInput {
   area?: number;
   /** Alternatives to try first, e.g. ["Bathtube"] or ["Shower"] for a bathroom (see Room.prefer). Default: none. */
   prefer?: string[];
+  /**
+   * This room's own doors. Given: exactly these are used. Absent: every door of the request within
+   * ADJACENT_DOOR_THRESHOLD of the room, which in plans with real walls also picks up the neighbours' doors.
+   */
+  doors?: Point2D[];
 }
 
 export interface ApartmentRequest {
@@ -86,8 +92,8 @@ export interface ApartmentRequest {
    * (furnish.ts, FurnishOptions.denseSearch; 2026-12-19). Default false: as before.
    */
   denseSearch?: boolean;
-  /** The softer standard of FurnishOptions.oneSizeSmaller (2026-12-19). Default false. */
-  oneSizeSmaller?: boolean;
+  /** The standard set by real flats, FurnishOptions.compactStandard (2026-12-19). Default false. */
+  compactStandard?: boolean;
 }
 
 export interface VariantGroup {
@@ -116,6 +122,8 @@ export interface DoorOut {
    *  1 → hinge at c1, panel swings to c2, arc c2→c0.
    *  Chosen so the door opens toward the room interior (hinge near nearest corner). */
   hingeAtIndex: 0 | 1;
+  /** Present (true) when the layout needs this door to open out of the room (or to slide). */
+  outward?: true;
 }
 
 export interface StepOut {
@@ -156,6 +164,8 @@ export interface RoomOut {
   warnings: string[];
   /** Present (true) when only the dense search found the layout (ApartmentRequest.denseSearch). */
   dense?: true;
+  /** Present when the room does without a piece that another room of the flat holds (compactStandard, SHARED). */
+  shared?: string[];
   /** Present when the room needed a fallback (see FallbackOut). */
   fallback?: FallbackOut;
   /** Present when the room did without an optional step (fallbacks.json `optional`, e.g. no dining table in a 1-room apartment). */
@@ -353,6 +363,13 @@ function pickHingeIndex(c0: Point2D, c1: Point2D, polygon: Point2D[]): 0 | 1 {
   return nearestCornerDist(c0) <= nearestCornerDist(c1) ? 0 : 1;
 }
 
+/**
+ * Pieces a flat needs once, by kind of room (compactStandard): a bathroom may do without its toilet when another room of
+ * the flat has one, a WC without its basin when a bathroom of the flat has one (as many small WCs in real
+ * Swiss flats), and of several living rooms (living and dining room) one may hold the sofa and another the table.
+ */
+const SHARED: Record<string, string[]> = { "Bathroom": ["Toilet"], "WC": ["Sinc"], "Living room": ["Dining", "Sofa"] };
+
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 /** Options of `furnishApartment`; every default is the CLI's behaviour. */
@@ -398,9 +415,7 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
     const name = resolveRoomName(r.name, childCounter);
     const polygon = normalizePolygon(r.polygon);
     const snap = (p: Point2D) => (req.roomsInsideWalls ? snapToOutline(p, polygon) : p);
-    const doors = allDoors
-      .filter(d => distPointToPolygon(d, polygon) <= ADJACENT_DOOR_THRESHOLD)
-      .map(snap);
+    const doors = (r.doors ?? allDoors.filter(d => distPointToPolygon(d, polygon) <= ADJACENT_DOOR_THRESHOLD)).map(snap);
     const windows = (r.windows ?? []).map(snap);
     const prefer = Array.isArray(r.prefer) ? r.prefer.filter(p => typeof p === "string" && p) : [];
     return { name, polygon, doors, windows, prefer };
@@ -451,7 +466,7 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
     flexibleKitchen: opts.flexibleKitchen ?? req.flexibleKitchen === true,
     polygonSimplified: true,
     ...(req.denseSearch ? { denseSearch: true } : {}),
-    ...(req.oneSizeSmaller ? { oneSizeSmaller: true } : {}),
+    ...(req.compactStandard ? { compactStandard: true } : {}),
     ...(opts.library ? { library: opts.library } : {}),
     ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
     ...(opts.fallbacks !== undefined ? { fallbacks: opts.fallbacks } : {}),
@@ -475,7 +490,7 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
 
   type Computed = { out: RoomOut; result: PipelineWithOptions; room: Room; fallback: RoomFallback | null; options: FurnishOptions };
 
-  const computeRoom = (er: (typeof engineRooms)[number], roomIdx: number, reserved?: Point2D[][]): Computed => {
+  const computeRoom = (er: (typeof engineRooms)[number], roomIdx: number, reserved?: Point2D[][], without?: string): Computed => {
     const open = openInfo[roomIdx];
     const room = engineRoomOf(roomIdx, reserved);
 
@@ -485,7 +500,11 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
     // ── Steps 1 to 3: the engine furnishes the room (furnish.ts): regular
     //    pieces first; other positions, the next alternative and the fallback
     //    pieces only for a room they leave incomplete.
-    const furnishedRoom = furnishRoom(room, aptType, pipelineOpts);
+    const pipeline = pipelineOpts.pipeline ?? defaultPipeline;
+    const furnishedRoom = furnishRoom(room, aptType, !without ? pipelineOpts : {
+      ...pipelineOpts, fallbacks: fallbacksFor(pipelineOpts),
+      pipeline: { ...pipeline, [er.name]: (pipeline[er.name] ?? []).filter(alts => !alts.includes(without)) },
+    });
     const ropts = furnishedRoom.options;
     let result = furnishedRoom.result;
     const bestGenIdx2 = furnishedRoom.bestGenIndices;
@@ -595,13 +614,12 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
     });
 
     // Door geometry from the engine
-    const dw = doorWidth(er.name);
-    const doorRects = getDoorRectangles(room);
-    const doors: DoorOut[] = doorRects.map(rect => ({
-      rect,
-      width: dw,
-      hingeAtIndex: pickHingeIndex(rect[0], rect[1], er.polygon),
-    }));
+    const dw = furnishedRoom.doorLeaf ?? doorWidth(er.name);
+    const doorRects = getDoorRectangles(furnishedRoom.doorLeaf ? { ...room, doorLeaf: furnishedRoom.doorLeaf } : room);
+    const doors: DoorOut[] = doorRects.map((rect, i) => {
+      const near = pickHingeIndex(rect[0], rect[1], er.polygon), swing = furnishedRoom.doorSwing?.[i];
+      return { rect, width: dw, hingeAtIndex: swing === "far" ? (near ? 0 : 1) : near, ...(swing === "out" ? { outward: true as const } : {}) };
+    });
 
     const out: RoomOut = {
       name: er.name,
@@ -612,6 +630,7 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
       doors,
       warnings: [...open.warnings, ...result.warnings],
       ...(furnishedRoom.dense ? { dense: true as const } : {}),
+      ...(without ? { shared: [without] } : {}),
       ...(fallbackOut ? { fallback: fallbackOut } : {}),
       ...(missingOptional ? { missingOptional } : {}),
       ...(overlaps.length ? { overlaps } : {}),
@@ -649,6 +668,32 @@ export function furnishApartment(req: ApartmentRequest, opts: FurnishApartmentOp
       return failed(er, roomIdx, err);
     }
   });
+
+  // ── Compact standard: a room that stayed incomplete may do without a piece that another room of the flat holds.
+  if (req.compactStandard) {
+    const tryWithout = (i: number, piece: string): Computed | null => {
+      try { const c = computeRoom(engineRooms[i], i, undefined, piece); return c.out.furnished ? c : null; } catch { return null; }
+    };
+    const commit = (i: number, c: Computed) => {
+      const less = fallbacksFor(pipelineOpts)?.penaltyPoints ?? 0;
+      if (c.out.score !== null) c.out.score = Math.max(0, Math.round((c.out.score - less) * 10) / 10);
+      computed[i] = c; roomsOut[i] = c.out;
+    };
+    const holds = (i: number, piece: string) => roomsOut[i].furnished && roomsOut[i].steps.some(s => s.furnitureName.startsWith(piece));
+    const open = engineRooms.map((_, i) => i).filter(i => SHARED[engineRooms[i].name] && !roomsOut[i].furnished);
+    const left: number[] = [];
+    for (const i of open) {
+      const piece = SHARED[engineRooms[i].name].find(p => engineRooms.some((_, j) => j !== i && holds(j, p)));
+      const c = piece ? tryWithout(i, piece) ?? (SHARED[engineRooms[i].name].filter(p => p !== piece && engineRooms.some((_, j) => j !== i && holds(j, p))).map(p => tryWithout(i, p)).find(Boolean) ?? null) : null;
+      if (c) commit(i, c); else left.push(i);
+    }
+    // Two living rooms, neither complete: the larger holds the sofa, another the table.
+    const living = left.filter(i => engineRooms[i].name === "Living room").sort((a, b) => roomArea(req.rooms[b]) - roomArea(req.rooms[a]));
+    if (living.length > 1 && !engineRooms.some((r, i) => r.name === "Living room" && roomsOut[i].furnished)) {
+      const sofa = tryWithout(living[0], "Dining"), tables = living.slice(1).map(i => ({ i, c: tryWithout(i, "Sofa") }));
+      if (sofa && tables.every(t => t.c)) { commit(living[0], sofa); tables.forEach(t => commit(t.i, t.c!)); }
+    }
+  }
 
   // ── Open kitchens, after every room is furnished: the bar, reserving floor
   //    in the living room across the opening.

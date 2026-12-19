@@ -15,7 +15,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { furnishRoom, runRoomPipelineAt, scoreFurnishedRoom } from "../../../furnisher-engine/src/engine/index";
+import { furnishRoom, withoutBlockedBedsides, runRoomPipelineAt, scoreFurnishedRoom } from "../../../furnisher-engine/src/engine/index";
 import type { FurnishOptions } from "../../../furnisher-engine/src/engine/index";
 import { defaultLibrary, defaultPipeline, defaultFallbacks } from "../../../furnisher-engine/src/library/index";
 import type { Point2D, RoomName } from "../../../furnisher-engine/src/layout/types";
@@ -76,7 +76,7 @@ for (const c of cases) {
   const room = { name, polygon, ...(doors.length ? { doors } : {}), ...(r.windows?.length ? { windows: r.windows } : {}) };
 
   const f = furnishRoom(room, c.request.aptType, appOptions);
-  const app = runRoomPipelineAt(room, c.request.aptType, f.selection, f.options);
+  const app = withoutBlockedBedsides(room, runRoomPipelineAt(room, c.request.aptType, f.selection, f.options));
   const appScored = scoreFurnishedRoom(room.name, app, f.fallback, c.request.aptType, appOptions.fallbacks);
   const appScore = appScored.score;
   const appSteps = app.steps.map(s => ({

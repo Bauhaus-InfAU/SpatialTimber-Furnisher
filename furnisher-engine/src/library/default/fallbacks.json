@@ -300,6 +300,156 @@
         }
       },
       "label": "sofa group and dining table of the next smaller apartment type (1 instead of 2)"
+    },
+    {
+      "id": "sofa-2-dining-3",
+      "optIn": true,
+      "room": "Living room",
+      "aptTypes": [
+        4
+      ],
+      "replace": {
+        "Sofa": {
+          "name": "Sofa",
+          "aptType": 2
+        },
+        "Dining": {
+          "name": "Dining",
+          "aptType": 3
+        }
+      },
+      "label": "sofa group two apartment types smaller and dining table one smaller (2 and 3 instead of 4)"
+    },
+    {
+      "id": "wc-min",
+      "optIn": true,
+      "room": "WC",
+      "aptTypes": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "replace": {
+        "Toilet": "ToiletMin",
+        "Sinc": "SincMin"
+      },
+      "label": "small guest WC: hand basin 0.45 x 0.32 m and 0.55 m free in front of basin and WC (as real Swiss guest WCs)"
+    },
+    {
+      "id": "bath-compact-ch-shower-small-flat",
+      "optIn": true,
+      "room": "Bathroom",
+      "aptTypes": [
+        1,
+        2
+      ],
+      "replace": {
+        "Bathtube": "ShowerCH",
+        "Toilet": "ToiletCH",
+        "Sinc": "SincCH"
+      },
+      "label": "compact Swiss bathroom with a shower 0.80 x 0.80 m in a 1- or 2-bedroom flat"
+    },
+    {
+      "id": "bath-min",
+      "optIn": true,
+      "room": "Bathroom",
+      "aptTypes": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "replace": {
+        "Bathtube": "BathtubeCH",
+        "Shower": "ShowerCH",
+        "Toilet": "ToiletMin",
+        "Sinc": "SincMin"
+      },
+      "label": "small bathroom: washbasin 0.50 x 0.40 m and 0.55 m free in front of basin and WC (as real compact Swiss bathrooms)"
+    },
+    {
+      "id": "bath-min-shower",
+      "optIn": true,
+      "room": "Bathroom",
+      "aptTypes": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "replace": {
+        "Bathtube": "ShowerCH",
+        "Toilet": "ToiletMin",
+        "Sinc": "SincMin"
+      },
+      "label": "small bathroom with a shower 0.80 x 0.80 m instead of the bathtub"
+    },
+    {
+      "id": "bath-min-70",
+      "optIn": true,
+      "room": "Bathroom",
+      "aptTypes": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "replace": {
+        "Bathtube": "BathtubeMin",
+        "Shower": "ShowerMin",
+        "Toilet": "ToiletMin",
+        "Sinc": "SincMin"
+      },
+      "label": "smallest bathroom: bathtub 1.45 x 0.65 m or shower 0.70 x 0.70 m, washbasin 0.50 x 0.40 m (the smallest real Swiss bathrooms)"
+    },
+    {
+      "id": "bath-min-70-shower",
+      "optIn": true,
+      "room": "Bathroom",
+      "aptTypes": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "replace": {
+        "Bathtube": "ShowerMin",
+        "Toilet": "ToiletMin",
+        "Sinc": "SincMin"
+      },
+      "label": "smallest bathroom with a shower 0.70 x 0.70 m instead of the bathtub"
+    },
+    {
+      "id": "children-single-bed",
+      "optIn": true,
+      "room": "Children",
+      "aptTypes": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "replace": {
+        "Bed": "BedSingle"
+      },
+      "label": "single bed 2.00 x 0.90 m with 0.60 m beside it"
+    },
+    {
+      "id": "bedroom-single-bed",
+      "optIn": true,
+      "room": "Bedroom",
+      "aptTypes": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "replace": {
+        "Bed": "BedSingle"
+      },
+      "label": "single bed 2.00 x 0.90 m with 0.60 m beside it"
     }
   ]
 }

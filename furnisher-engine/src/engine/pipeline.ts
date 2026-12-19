@@ -15,13 +15,13 @@ import { defaultLibrary, defaultPipeline } from "../library/loader";
 import { roomNameToCategory, resolvePipelineStep } from "../library/lookup";
 import type { PlacementOption } from "./types";
 import type { PipelineStep, PipelineResult, StepOptions, PipelineWithOptions } from "./types";
-import { getAllPlacements, getDoorZones, simplifyPolygon } from "./placer";
+import { getAllPlacements, getDoorRectangles, getDoorZones, simplifyPolygon } from "./placer";
 import { getFlexibleKitchenPlacements, passageOk } from "./kitchenFlex";
 import { backsOntoOpening, polySegDist } from "./openKitchen";
 
 /** A freestanding living-room piece keeps this far (metres) off a kitchen opening. */
 export const MOUTH_CLEAR = 0.6;
-import { subtractPolygon } from "./subtraction";
+import { overlapArea, subtractPolygon } from "./subtraction";
 
 export type { PipelineStep, PipelineResult, StepOptions, PipelineWithOptions };
 
@@ -50,6 +50,10 @@ export interface PipelineOptions {
    * simplifying it a second time can still move a vertex, so it is left as it is.
    */
   polygonSimplified?: boolean;
+  /** Dense search: width of the way that connects doors and pieces (m; default denseSearch.PASSAGE). */
+  passage?: number;
+  /** Modular kitchen: the smallest counter accepted, in modules (see PlacementOptions). */
+  minKitchenModules?: number;
 }
 
 // ─── Freestanding furniture ───────────────────────────────────────────────────
@@ -136,10 +140,22 @@ function makeContext(room: Room, aptType: number, opts?: PipelineOptions): RoomC
   };
 }
 
+/** How far (m) the door zone is extended through the wall before it is cut out of the room. */
+const DOOR_JOIN = 0.2;
+
 function initialChain(room: Room): ChainState {
   let roomFullChain: Point2D[] = room.polygon;
   let roomRdcChain: Point2D[] = room.polygon;
-  for (const rect of getDoorZones(room)) roomRdcChain = subtractPolygon(roomRdcChain, rect);
+  // A door point that lies a hair inside the room (a rounding error on a slanted wall is enough) would leave
+  // its zone as a hole, which the outer ring does not show: the piece then stands in the doorway. The zone is
+  // therefore joined to the outside first, by a strip reaching through the wall.
+  const zones = getDoorZones(room);
+  getDoorRectangles(room).forEach(([c0, c1, c2], i) => {
+    const l = Math.hypot(c2[0] - c1[0], c2[1] - c1[1]), n: Point2D = [(c2[0] - c1[0]) / l, (c2[1] - c1[1]) / l];
+    const at = (p: Point2D, d: number): Point2D => [p[0] + n[0] * d, p[1] + n[1] * d];
+    roomRdcChain = subtractPolygon(roomRdcChain, [at(c0, -DOOR_JOIN), at(c1, -DOOR_JOIN), at(c1, 0.01), at(c0, 0.01)]);
+    roomRdcChain = subtractPolygon(roomRdcChain, zones[i]);
+  });
   // Floor a neighbour has claimed (e.g. bar stools) is neither footprint nor
   // clearance space for this room's furniture.
   for (const area of room.reserved ?? []) {
@@ -183,6 +199,7 @@ function generateStepOptions(
     const flex = getFlexibleKitchenPlacements(room, aptType, "Kitchen", {
       collisionPolygon: state.roomFullChain,
       edgePolygon:      state.roomRdcChain,
+      ...(opts?.minKitchenModules ? { minKitchenModules: opts.minKitchenModules } : {}),
     });
     if (flex.length) return { furnitureName: "Kitchen", options: flex, warnings };
     // Open kitchens never fall back to the library presets (a rigid block that
@@ -209,6 +226,13 @@ function generateStepOptions(
     collisionPolygon: state.roomFullChain,
     edgePolygon:      state.roomRdcChain,
   });
+
+  // An L- or U-shaped library kitchen is fitted by its corner only; its other counter must not cross a doorway.
+  if (isKitchenStep && (room.doors?.length ?? 0) > 0) {
+    const zones = getDoorZones(room);
+    raw = raw.filter(o => !o.placed.transformedGeometry.some(g => g.closed && g.points.length > 2 &&
+      zones.some(z => overlapArea(g.points as Point2D[], z) > 0.02)));
+  }
 
   // Living room beside an open kitchen: keep the opening open. Nothing
   // wall-backed backs onto it, a freestanding piece (dining table) keeps

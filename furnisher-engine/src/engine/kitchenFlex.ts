@@ -550,7 +550,8 @@ export function assignAppliances(modules: Module[]): Assignment | null {
       for (const hob of usable) {
         if (hob === fridge || hob === sink) continue;
         // The hob needs landing space on both sides, so never at a run end.
-        if (hob === 0 || hob === n - 1) continue;
+        // (A kitchenette of three modules has no other place for it.)
+        if (n > 3 && (hob === 0 || hob === n - 1)) continue;
         // Heat: keep the fridge at least one module clear of the hob.
         if (Math.abs(hob - fridge) < 2) continue;
 
@@ -880,7 +881,7 @@ export function getFlexibleKitchenPlacements(
   opts: PlacementOptions = {},
   maxOptions = 24,
 ): PlacementOption[] {
-  const target = kitchenUsableTarget(aptType);
+  const target = kitchenUsableTarget(aptType), minModules = opts.minKitchenModules ?? MIN_MODULES;
   const segs = room.openSegments ?? [];
   const open = !!room.openKitchen || segs.length > 0;
   const outward = segs.length ? openingOutward(room.polygon, segs) : null;
@@ -893,7 +894,7 @@ export function getFlexibleKitchenPlacements(
   let best = 0;
   const floor = () => (open ? best - 1 : best);
   for (const minRatio of open ? [0.999] : [0.999, 0.5]) {
-    for (let count = target + 1; count >= MIN_MODULES; count--) {
+    for (let count = target + 1; count >= minModules; count--) {
       if (best > 0 && count < floor()) break;
       const seen = new Set<string>();
       for (const run of enumerateRuns(room, count, opts)) {

@@ -1,4 +1,4 @@
-// Tests of the dense search and the softer standard (engine/denseSearch.ts, furnish.ts). Run by test/dense-search.mjs.
+// Tests of the dense search and the standard of real flats (engine/denseSearch.ts, furnish.ts). Run by test/dense-search.mjs.
 import { furnishApartment, type ApartmentRequest, type RoomOut } from "../../../furnisher-engine/src/engine/apartment";
 import { convexSharedArea, denseSearch, wayTester } from "../../../furnisher-engine/src/engine/denseSearch";
 import { getDoorZones, insetInside } from "../../../furnisher-engine/src/engine/placer";
@@ -13,7 +13,7 @@ const one = (name: string, polygon: Point2D[], doors: Point2D[], aptType: number
 // 1. The options are off by default, and a room complete without them is never changed.
 {
   const plain = one("Living room", rect(6, 6), [[3, 0]], 3);
-  const dense = one("Living room", rect(6, 6), [[3, 0]], 3, { denseSearch: true, oneSizeSmaller: true });
+  const dense = one("Living room", rect(6, 6), [[3, 0]], 3, { denseSearch: true, compactStandard: true });
   check("a complete room stays byte-identical", plain.furnished && JSON.stringify(plain) === JSON.stringify(dense));
 }
 
@@ -56,12 +56,40 @@ const one = (name: string, polygon: Point2D[], doors: Point2D[], aptType: number
   check("way: 0.7 m is enough", wayTester(room)(bar(3.3)));
 }
 
-// 4. The softer standard only where it is switched on, and it costs points.
+// 4. The standard of real flats only where it is switched on, and it costs points.
 {
   const off = one("Living room", rect(5.72, 4.07), [[3, 0]], 4, { denseSearch: true });
-  const on  = one("Living room", rect(5.72, 4.07), [[3, 0]], 4, { denseSearch: true, oneSizeSmaller: true });
+  const on  = one("Living room", rect(5.72, 4.07), [[3, 0]], 4, { denseSearch: true, compactStandard: true });
   check("smaller pieces are off by default", !off.furnished);
   check("smaller pieces furnish the room at 2 points", on.furnished && /-of-type-3$/.test(on.fallback?.id ?? "") && on.fallback?.penaltyPoints === 2, on.fallback);
+}
+
+// 5. The standard set by real flats (compactStandard): guest WC, compact bathroom, kitchenette, pieces shared by two rooms.
+{
+  const real: Partial<ApartmentRequest> = { denseSearch: true, compactStandard: true };
+  const wc = (more: Partial<ApartmentRequest>) => one("WC", rect(0.95, 1.7), [[0.475, 0]], 3, more);
+  check("a real guest WC of 0.95 x 1.70 m fails the old standard", !wc({ denseSearch: true }).furnished);
+  check("... and is furnished by the new one", wc(real).furnished && wc(real).fallback?.id === "wc-min", wc(real).fallback);
+  check("a WC of 0.80 x 0.90 m is furnished by neither", !one("WC", rect(0.8, 0.9), [[0.4, 0]], 3, real).furnished);
+  check("a bathroom of 1.20 x 1.30 m is furnished by neither", !one("Bathroom", rect(1.2, 1.3), [[0.5, 0]], 3, real).furnished);
+  const kitchen = (w: number) => one("Kitchen", rect(w, 1.1), [], 1, real);
+  check("kitchenette on a wall of 1.85 m", kitchen(1.85).furnished && kitchen(1.85).fallback?.id === "kitchenette", kitchen(1.85).fallback);
+  check("no kitchen on walls of 1.70 m", !kitchen(1.7).furnished);
+
+  // A bathroom too small for a toilet counts only when another room of the flat has one.
+  const bath = { name: "Bathroom", polygon: rect(1.3, 1.5), doors: [[0.5, 0]] as Point2D[], prefer: ["Bathtube"] };
+  const wcRoom = { name: "WC", polygon: rect(1, 1.8).map(([x, y]) => [x + 5, y] as Point2D), doors: [[5.5, 0]] as Point2D[] };
+  const alone = furnishApartment({ rooms: [bath], aptType: 3, doorSwingArc: true, ...real }).rooms[0];
+  const both = furnishApartment({ rooms: [bath, wcRoom], aptType: 3, doorSwingArc: true, ...real }).rooms[0];
+  check("a bathroom without toilet only beside a WC", !alone.furnished && both.furnished && both.shared?.[0] === "Toilet", [alone.fallback, both.shared]);
+}
+
+// 6. A room's own doors: a neighbour's door near the wall does not count.
+{
+  const room = { name: "WC", polygon: rect(1.2, 1.8) }, doors: Point2D[] = [[0.6, 0], [-0.3, 1.2]];
+  const all = furnishApartment({ rooms: [room], doors, aptType: 3, doorSwingArc: true }).rooms[0];
+  const own = furnishApartment({ rooms: [{ ...room, doors: [doors[0]] }], doors, aptType: 3, doorSwingArc: true }).rooms[0];
+  check("own doors", all.doors.length === 2 && own.doors.length === 1);
 }
 
 process.exitCode = failed ? 1 : 0;

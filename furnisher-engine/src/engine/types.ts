@@ -53,6 +53,8 @@ export interface PlacementOptions {
    * previous bbox_smalls.
    */
   collisionPolygon?: Point2D[];
+  /** Modular kitchen: the smallest counter accepted, in modules (default 4; 3 = a kitchenette of fridge, sink and hob). */
+  minKitchenModules?: number;
 }
 
 // ─── Pipeline output types ────────────────────────────────────────────────────

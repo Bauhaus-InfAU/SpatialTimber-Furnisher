@@ -223,7 +223,8 @@ function freeSpots(poly: Point2D[], entry: FurnitureEntry, v: FurnitureVariant, 
 
 // ─── The way through the room ────────────────────────────────────────────────
 
-const CELL = 0.1;
+/** Grid of the way test (m): finer where the way is narrower than PASSAGE. */
+const CELL_WIDE = 0.1, CELL_NARROW = 0.05;
 
 function segDist(p: Point2D, a: Point2D, b: Point2D): number {
   const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
@@ -233,8 +234,8 @@ function segDist(p: Point2D, a: Point2D, b: Point2D): number {
 const polyDist = (p: Point2D, q: Point2D[]) => (pointInPolygon(p, q) ? 0 : Math.min(...q.map((a, i) => segDist(p, a, q[(i + 1) % q.length]))));
 
 /** Tests layouts of one room: is there one way, PASSAGE wide, from every door to every other and to every piece? */
-export function wayTester(room: Room): (footprints: Point2D[][]) => boolean {
-  const poly = room.polygon, r = PASSAGE / 2 - 0.01;
+export function wayTester(room: Room, passage = PASSAGE): (footprints: Point2D[][]) => boolean {
+  const poly = room.polygon, r = passage / 2 - 0.01, CELL = passage < PASSAGE ? CELL_NARROW : CELL_WIDE;
   const b = boxOf(poly), nx = Math.ceil((b.x1 - b.x0) / CELL) + 1, ny = Math.ceil((b.y1 - b.y0) / CELL) + 1;
   const base = new Uint8Array(nx * ny);
   const at = (i: number): Point2D => [b.x0 + (i % nx) * CELL, b.y0 + Math.floor(i / nx) * CELL];
@@ -255,16 +256,20 @@ export function wayTester(room: Room): (footprints: Point2D[][]) => boolean {
         if (polyDist(p, f) < r) free[i] = 0;
       }
     }
-    const start = doors.length ? doors[0].find(i => free[i]) : free.indexOf(1);
-    if (start === undefined || start < 0) return false;
+    // Every stretch of free floor at the first door counts as a start (a pocket beside it may be cut off from the way).
+    const starts = doors.length ? doors[0].filter(i => free[i]) : free.indexOf(1) >= 0 ? [free.indexOf(1)] : [];
+    const tried = new Uint8Array(free.length);
+    return starts.some((start) => {
+    if (tried[start]) return false;
     const seen = new Uint8Array(free.length), queue = [start];
-    seen[start] = 1;
+    seen[start] = tried[start] = 1;
     while (queue.length) {
       const i = queue.pop()!, x = i % nx;
-      for (const j of [x > 0 ? i - 1 : -1, x < nx - 1 ? i + 1 : -1, i - nx, i + nx]) if (j >= 0 && j < free.length && free[j] && !seen[j]) { seen[j] = 1; queue.push(j); }
+      for (const j of [x > 0 ? i - 1 : -1, x < nx - 1 ? i + 1 : -1, i - nx, i + nx]) if (j >= 0 && j < free.length && free[j] && !seen[j]) { seen[j] = tried[j] = 1; queue.push(j); }
     }
     if (!doors.every(d => d.some(i => seen[i]))) return false;
     return footprints.every((f) => { for (let i = 0; i < seen.length; i++) if (seen[i] && polyDist(at(i), f) <= r + 0.15) return true; return false; });
+    });
   };
 }
 
@@ -312,7 +317,7 @@ export function denseSearch(room: Room, aptType: number, opts: PipelineOptions =
   if (!layouts.length) return null;
   layouts.sort((a, b) => a.cost - b.cost);
 
-  const passes = wayTester(room);
+  const passes = wayTester(room, opts.passage);
   // The best layouts first, then samples of the rest (neighbouring layouts fail together).
   const order = layouts.slice(0, MAX_WAY_TESTS / 2);
   const rest = layouts.slice(order.length), stride = Math.max(1, Math.floor(rest.length / (MAX_WAY_TESTS / 2)));

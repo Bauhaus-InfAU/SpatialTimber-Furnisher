@@ -25,13 +25,15 @@
 // never falls back to a preset block (see pipeline.ts). Its other ways are
 // skipped; the regular result stands.
 
-import type { Room, RoomName } from "../layout/types";
+import type { DoorSwing, Point2D, Room, RoomName } from "../layout/types";
 import type { FallbackPiece, FallbackSet, FurnitureLibrary, OptionalStep, Pipeline } from "../library/types";
 import { defaultLibrary, defaultPipeline, defaultFallbacks } from "../library/loader";
 import { findFurnitureByName, resolveStep, resolveStepNearestType, roomNameToCategory } from "../library/lookup";
 import { runRoomPipelineAt } from "./pipeline";
 import type { PipelineOptions } from "./pipeline";
 import { denseSearch } from "./denseSearch";
+import { getDoorZones } from "./placer";
+import { overlapArea } from "./subtraction";
 import { scoreRoom } from "./scorer";
 import type { RoomScore } from "./scorer";
 import type { PipelineWithOptions, StepOptions } from "./types";
@@ -57,12 +59,16 @@ export interface FurnishOptions extends PipelineOptions {
    */
   denseSearch?: boolean;
   /**
-   * A softer standard, default false: a room that stays incomplete after every
-   * other way may take the living-room pieces of the next smaller apartment
-   * type (the rules of fallbacks.json marked `optIn`), a closed kitchen the
-   * modular counter of open kitchens. Each costs the fallback's points.
+   * The standard set by real flats (2026-12-19), default false: a room that
+   * stays incomplete after every other way may take the smaller pieces of the
+   * rules in fallbacks.json marked `optIn` (living-room pieces of a smaller
+   * apartment type, the small fixtures of real guest WCs and compact
+   * bathrooms) and a door of 0.7 m there, a kitchen the modular counter of open kitchens, down to a
+   * kitchenette of three modules, and the door of a bathroom or WC may open
+   * outwards. Each costs the fallback's points. furnishApartment also lets a
+   * room do without a piece that another room of the flat holds (SHARED).
    */
-  oneSizeSmaller?: boolean;
+  compactStandard?: boolean;
 }
 
 /** How a room that its regular pieces leave incomplete was furnished. */
@@ -89,6 +95,10 @@ export interface FurnishedRoom {
   options:        FurnishOptions;
   /** Set when the dense search found the layout: `selection` then does not reproduce it through runRoomPipelineAt. */
   dense?:         true;
+  /** Set when the layout needs its doors to open another way than the default (Room.doorSwing). */
+  doorSwing?:     DoorSwing[];
+  /** Set when the layout needs a narrower door (Room.doorLeaf). */
+  doorLeaf?:      number;
 }
 
 // ─── Section lookup ───────────────────────────────────────────────────────────
@@ -168,7 +178,7 @@ export function isComplete(result: PipelineWithOptions): boolean {
 // ─── The ways to furnish a room, in order ────────────────────────────────────
 
 interface Way {
-  /** A rule marked `optIn` (FurnishOptions.oneSizeSmaller): tried after every other way. */
+  /** A rule marked `optIn` (FurnishOptions.compactStandard): tried after every other way. */
   optIn?:   boolean;
   pieces:   FallbackPiece[] | undefined;
   fallback: RoomFallback | null;
@@ -330,6 +340,30 @@ function attemptAt(room: Room, aptType: number, opts: PipelineOptions, selection
   return { result, selection, bestGenIndices: sorted.bestGenIndices, sortedToGen: sorted.sortedToGen };
 }
 
+/** Rooms whose door may open outwards under the compact standard. */
+const OUTWARD = new Set<string>(["Bathroom", "WC"]);
+/** Door of a bathroom or WC under the compact standard (m): a quarter of the doors in real Swiss flats are no wider. */
+const NARROW_DOOR = 0.7;
+/** Narrowest way in a guest WC under the compact standard (m): 5 % of the real Swiss WCs have no more. */
+const WC_PASSAGE = 0.45;
+/** Door zones tried per room (3 doors: every combination of hinges). */
+const MAX_SWINGS = 8;
+
+/** The ways the room's doors can open, the default first, then few changes before many. */
+export function doorSwings(room: Room, outward = false): (DoorSwing[] | undefined)[] {
+  const n = room.doors?.length ?? 0;
+  if (!n) return [undefined];
+  const out: (DoorSwing[] | undefined)[] = [undefined];
+  if (room.doorArc) {
+    const masks = Array.from({ length: 2 ** Math.min(n, 6) - 1 }, (_, k) => k + 1);
+    const bits = (m: number) => m.toString(2).replace(/0/g, "").length;
+    masks.sort((a, b) => bits(a) - bits(b) || a - b);
+    for (const m of masks.slice(0, MAX_SWINGS - 1)) out.push(Array.from({ length: n }, (_, i) => (i < 6 && m >> i & 1 ? "far" : "near")));
+  }
+  if (outward && n === 1) out.push(["out"]);
+  return out;
+}
+
 /** The fallback set in force for these options (see FurnishOptions.fallbacks). */
 export function fallbacksFor(opts?: FurnishOptions): FallbackSet | null {
   if (opts?.fallbacks !== undefined) return opts.fallbacks;
@@ -342,6 +376,38 @@ export function fallbacksFor(opts?: FurnishOptions): FallbackSet | null {
  * top of this file.
  */
 export function furnishRoom(room: Room, aptType: number, opts: FurnishOptions = {}): FurnishedRoom {
+  const f = layOutRoom(room, aptType, opts);
+  return { ...f, result: withoutBlockedBedsides({ ...room, doorSwing: f.doorSwing, doorLeaf: f.doorLeaf }, f.result) };
+}
+
+/**
+ * Bedside tables are drawn beside the bed but are not part of its footprint, so no check has seen them: leave one
+ * out of the chosen layout where it would stand in a door zone, outside the room or in another piece.
+ */
+export function withoutBlockedBedsides(room: Room, result: PipelineWithOptions): PipelineWithOptions {
+  if (!result.steps.some(s => s.selected && s.furnitureName.startsWith("Bed"))) return result;
+  const footprint = (s: StepOptions) => s.selected!.placed.transformedSmallBbox as Point2D[];
+  const zones = getDoorZones(room);
+  const steps = result.steps.map(s => {
+    if (!s.selected || !s.furnitureName.startsWith("Bed")) return s;
+    const blocked = [...zones, ...result.steps.filter(o => o !== s && o.selected).map(footprint)];
+    const placed = s.selected.placed;
+    const transformedGeometry = placed.transformedGeometry.filter(g => {
+      const p = g.points as Point2D[];
+      if (!g.closed || p.length < 3) return true;
+      const full = Math.abs(p.reduce((a, q, i) => { const n = p[(i + 1) % p.length]; return a + q[0] * n[1] - n[0] * q[1]; }, 0) / 2);
+      if (overlapArea(p, footprint(s)) > 0.1 * full) return true;                                   // the bed itself
+      return overlapArea(p, room.polygon) > 0.95 * full && !blocked.some(z => overlapArea(p, z) > 0.01);
+    });
+    return transformedGeometry.length === placed.transformedGeometry.length ? s
+      : { ...s, selected: { ...s.selected, placed: { ...placed, transformedGeometry } } };
+  });
+  return { ...result, steps };
+}
+
+function layOutRoom(room: Room, aptType: number, opts: FurnishOptions): FurnishedRoom {
+  // With the dense search on, a layout whose pieces overlap does not end the search (it would not count as furnished).
+  const done = (r: PipelineWithOptions) => isComplete(r) && (!opts.denseSearch || pieceOverlaps(r).length === 0);
   const lib       = opts.library  ?? defaultLibrary;
   const pipeline  = opts.pipeline ?? defaultPipeline;
   const fallbacks = fallbacksFor(opts);
@@ -357,42 +423,47 @@ export function furnishRoom(room: Room, aptType: number, opts: FurnishOptions = 
   // Each way: its pieces at the ranked positions, then at other positions
   // (searchOtherPositions); the first complete layout wins.
   const regular = furnishWith(room, aptType, optionsOf(ways[0]));
-  if (isComplete(regular.result)) return { ...regular, fallback: null, options: optionsOf(ways[0]) };
+  if (done(regular.result)) return { ...regular, fallback: null, options: optionsOf(ways[0]) };
   const runs = opts.searchRuns ?? SEARCH_RUNS;
-  const tryWays = (list: Way[]): FurnishedRoom | null => {
+  const tryWays = (list: Way[], outward = false, more: Partial<FurnishOptions> = {}): FurnishedRoom | null => {
     for (const way of list) {
       const wayOpts = optionsOf(way);
       const ranked = way === ways[0] ? regular : furnishWith(room, aptType, wayOpts);
-      if (isComplete(ranked.result)) return { ...ranked, fallback: way.fallback, options: wayOpts };
+      if (done(ranked.result)) return { ...ranked, fallback: way.fallback, options: wayOpts };
       if (runs > 0) {
         const found = searchOtherPositions(room, aptType, wayOpts, runs).selection;
-        if (found) return { ...attemptAt(room, aptType, wayOpts, found), fallback: way.fallback, options: wayOpts };
+        const at = found && attemptAt(room, aptType, wayOpts, found);
+        if (at && done(at.result)) return { ...at, fallback: way.fallback, options: wayOpts };
       }
     }
     if (!opts.denseSearch) return null;
-    for (const way of list) {
-      const wayOpts = optionsOf(way);
-      const result = denseSearch(room, aptType, wayOpts);
+    const swings = doorSwings(room).map(doorSwing => ({ doorSwing, doorLeaf: undefined as number | undefined }));
+    if (outward) swings.push(...doorSwings(room, true).map(doorSwing => ({ doorSwing, doorLeaf: NARROW_DOOR })));
+    for (const { doorSwing, doorLeaf } of swings) for (const way of list) {
+      const wayOpts = { ...optionsOf(way), ...more };
+      const result = denseSearch({ ...room, ...(doorSwing ? { doorSwing } : {}), ...(doorLeaf ? { doorLeaf } : {}) }, aptType, wayOpts);
       if (!result) continue;
       const zero = result.steps.map(() => 0);
       return { result, selection: zero, bestGenIndices: zero, sortedToGen: result.steps.map(s => s.allOptions.map((_, k) => k)),
-               fallback: way.fallback, options: wayOpts, dense: true };
+               fallback: way.fallback, options: wayOpts, dense: true, ...(doorSwing ? { doorSwing } : {}), ...(doorLeaf ? { doorLeaf } : {}) };
     }
     return null;
   };
   const standard = tryWays(ways);
   if (standard) return standard;
-  if (opts.oneSizeSmaller) {
-    const smaller = tryWays(allWays.filter(w => w.optIn));
+  if (opts.compactStandard) {
+    const optIn = allWays.filter(w => w.optIn);
+    const smaller = tryWays(optIn, OUTWARD.has(room.name)) ?? (room.name === "WC" ? tryWays(optIn, true, { passage: WC_PASSAGE }) : null);
     if (smaller) return smaller;
-    if (roomNameToCategory(room.name) === "Kitchen" && !modularKitchen(room, opts)) {
-      const modOpts: FurnishOptions = { ...opts, flexibleKitchen: true };
-      const modular = furnishWith(room, aptType, modOpts);
-      if (isComplete(modular.result)) {
-        return { ...modular, options: modOpts, fallback: {
-          id: "modular-kitchen", label: "counter of 0.6 m modules (as in an open kitchen) instead of a preset block",
-          penaltyPoints: fallbacks?.penaltyPoints ?? 0, pieces: [],
-        } };
+    if (roomNameToCategory(room.name) === "Kitchen") {
+      const penaltyPoints = fallbacks?.penaltyPoints ?? 0;
+      const tries: { id: string; label: string; o: FurnishOptions }[] = [
+        ...(modularKitchen(room, opts) ? [] : [{ id: "modular-kitchen", label: "counter of 0.6 m modules (as in an open kitchen) instead of a preset block", o: { ...opts, flexibleKitchen: true } }]),
+        { id: "kitchenette", label: "kitchenette of three modules (1.80 m: fridge, sink, hob)", o: { ...opts, flexibleKitchen: true, minKitchenModules: 3 } },
+      ];
+      for (const { id, label, o } of tries) for (const doorSwing of doorSwings(room)) {
+        const modular = furnishWith(doorSwing ? { ...room, doorSwing } : room, aptType, o);
+        if (done(modular.result)) return { ...modular, options: o, fallback: { id, label, penaltyPoints, pieces: [] }, ...(doorSwing ? { doorSwing } : {}) };
       }
     }
   }
@@ -449,14 +520,16 @@ function preferredWays(room: Room, aptType: number, lib: FurnitureLibrary, pipel
 /** furnishRoom with a preference: the preferred ways first, then the room as without one. */
 function furnishPreferred(room: Room, aptType: number, opts: FurnishOptions, pref: Way[]): FurnishedRoom {
   const optionsOf = (way: Way): FurnishOptions => (way.pieces ? { ...opts, pieces: way.pieces } : opts);
+  const done = (r: PipelineWithOptions) => isComplete(r) && (!opts.denseSearch || pieceOverlaps(r).length === 0);
   const runs = opts.searchRuns ?? SEARCH_RUNS;
   for (const way of pref) {
     const wayOpts = optionsOf(way);
     const ranked = furnishWith(room, aptType, wayOpts);
-    if (isComplete(ranked.result)) return { ...ranked, fallback: way.fallback, options: wayOpts };
+    if (done(ranked.result)) return { ...ranked, fallback: way.fallback, options: wayOpts };
     if (runs > 0) {
       const found = searchOtherPositions(room, aptType, wayOpts, runs).selection;
-      if (found) return { ...attemptAt(room, aptType, wayOpts, found), fallback: way.fallback, options: wayOpts };
+      const at = found && attemptAt(room, aptType, wayOpts, found);
+      if (at && done(at.result)) return { ...at, fallback: way.fallback, options: wayOpts };
     }
   }
   return furnishRoom({ ...room, prefer: undefined }, aptType, opts);

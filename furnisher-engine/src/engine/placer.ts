@@ -213,10 +213,12 @@ export function doorWidth(roomName: string): number {
 
 /** Quarter-circle door zone (room.doorArc): hinge at the jamb nearer a room corner (as pickHingeIndex in
  *  apartment.ts), the leaf sweeps from the opening into the room. Returns [polygon, obstacle segments]. */
+/** Floor kept free behind a door that opens out of the room (room.doorSwing "out"). */
+export const DOOR_OUT_DEPTH = 0.3;
 const ARC_STEPS = 8;
-function doorSector(c0: Point2D, c1: Point2D, inward: Point2D, dw: number, polygon: Point2D[]): [Point2D[], [Point2D, Point2D][]] {
+function doorSector(c0: Point2D, c1: Point2D, inward: Point2D, dw: number, polygon: Point2D[], far = false): [Point2D[], [Point2D, Point2D][]] {
   const near = (p: Point2D) => Math.min(...polygon.map(v => Math.hypot(v[0] - p[0], v[1] - p[1])));
-  const [h, j] = near(c0) <= near(c1) ? [c0, c1] : [c1, c0];
+  const [h, j] = (near(c0) <= near(c1)) !== far ? [c0, c1] : [c1, c0];
   const u = normalize(sub(j, h));                                    // along the opening, hinge → jamb
   const arc: Point2D[] = [];
   for (let k = 0; k <= ARC_STEPS; k++) {
@@ -267,7 +269,7 @@ function getDoorObstacleSegments(room: Room, dw: number): [Point2D, Point2D][] {
 export function getDoorRectangles(room: Room): Point2D[][] {
   const doors = room.doors ?? [];
   if (doors.length === 0) return [];
-  const dw = doorWidth(room.name);
+  const dw = room.doorLeaf ?? doorWidth(room.name);
   const { polygon } = room;
   const n = polygon.length;
   const result: Point2D[][] = [];
@@ -301,10 +303,12 @@ export function getDoorRectangles(room: Room): Point2D[][] {
 
 /** The floor the door needs: the square of getDoorRectangles, or with room.doorArc the quarter circle. */
 export function getDoorZones(room: Room): Point2D[][] {
-  if (!room.doorArc) return getDoorRectangles(room);
-  const dw = doorWidth(room.name);
-  return getDoorRectangles(room).map(([c0, c1, , c3]) =>
-    doorSector(c0, c1, normalize(sub(c3, c0)), dw, room.polygon)[0]);
+  const dw = room.doorLeaf ?? doorWidth(room.name), swing = room.doorSwing;
+  return getDoorRectangles(room).map((rect, i) => {
+    const [c0, c1, , c3] = rect, inward = normalize(sub(c3, c0));
+    if (swing?.[i] === "out") { const d = scalePt(inward, DOOR_OUT_DEPTH); return [c0, c1, add(c1, d), add(c0, d)]; }
+    return room.doorArc ? doorSector(c0, c1, inward, dw, room.polygon, swing?.[i] === "far")[0] : rect;
+  });
 }
 
 
@@ -787,7 +791,7 @@ function placeKitchenVariant(
   variant: FurnitureVariant,
   vi: number,
 ): PlacementOption[] {
-  const dw = doorWidth(room.name);
+  const dw = room.doorLeaf ?? doorWidth(room.name);
   const doorObstacles = getDoorObstacleSegments(room, dw);
   const { polygon } = room;
   const n = polygon.length;
@@ -975,7 +979,7 @@ function placeLineVariant(
   vi: number,
   opts: PlacementOptions,
 ): PlacementOption[] {
-  const dw = doorWidth(room.name);
+  const dw = room.doorLeaf ?? doorWidth(room.name);
   const doorObstacles = getDoorObstacleSegments(room, dw);
   const windowSensitive = WINDOW_SENSITIVE_FURNITURE.has(entry.furnitureName);
   const windows = room.windows ?? [];
