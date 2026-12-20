@@ -510,7 +510,7 @@ function buildRungs(
     const choose: StepChooser = (alts, i) => byStep.get(i) ?? nearest(alts);
     rungs.push({
       choose,
-      fallback: { id: rule.id, label: rule.label, penaltyPoints: fallbacks.penaltyPoints, pieces },
+      fallback: { id: rule.id, label: rule.label, penaltyPoints: rule.penaltyPoints ?? fallbacks.penaltyPoints, pieces },
     });
   }
   return rungs;
@@ -567,11 +567,21 @@ export function processRequest(req: Request) {
     let opts: StrictOpts = { choose: rung.choose };
     let run = furnishWith(opts);
     if (!isComplete(run.result)) {
+      // A rung whose pieces stand free of each other wins; a rung that is complete only because a piece
+      // was put into another piece's clearance ("using best available") is kept as the second choice.
+      let second: { rung: Rung; opts: StrictOpts; run: ReturnType<typeof furnishWith> } | null = null;
+      let found = false;
       for (const next of rungs.slice(1)) {
         const nextOpts: StrictOpts = { choose: next.choose };
         const nextRun = furnishWith(nextOpts);
-        if (isComplete(nextRun.result)) { rung = next; opts = nextOpts; run = nextRun; break; }
+        if (!isComplete(nextRun.result)) continue;
+        if (nextRun.result.warnings.some(w => w.includes("interfere with clearance zones"))) {
+          if (!second) second = { rung: next, opts: nextOpts, run: nextRun };
+          continue;
+        }
+        rung = next; opts = nextOpts; run = nextRun; found = true; break;
       }
+      if (!found && second) { rung = second.rung; opts = second.opts; run = second.run; }
     }
     let result = run.result;
     const { bestGenIdx2, maps2 } = run;

@@ -1,5 +1,5 @@
 {
-  "about": "Smaller fallback pieces. A room is first furnished with the regular pieces of placement_order.md. Only when that leaves a step without any valid placement, the rules below are tried in this order, each on its own; the first rule that furnishes the room completely is used, and the room's score is reduced by penaltyPoints (points of the 0 to 100 room score). When no rule completes the room, the regular result stands. The pieces are made by furn_library/make_fallback_pieces.py.",
+  "about": "Smaller fallback pieces. A room is first furnished with the regular pieces of placement_order.md. Only when that leaves a step without any valid placement, the rules below are tried in this order, each on its own; the first rule that furnishes the room completely is used, and the room's score is reduced by the rule's own penaltyPoints, or by the file's penaltyPoints when the rule names none (points of the 0 to 100 room score). When no rule completes the room, the regular result stands. The pieces are made by furn_library/make_fallback_pieces.py and furn_library/make_living_fallbacks.py.",
   "penaltyPoints": 2,
   "rules": [
     {
@@ -50,6 +50,78 @@
       "aptTypes": [1, 2, 3, 4],
       "replace": { "Bed": "Bed160" },
       "label": "double bed 1.60 m wide with 0.60 m beside it (instead of 2.00 m with 0.80 m)"
+    },
+    {
+      "id": "living-sofa-compact",
+      "room": "Living room",
+      "aptTypes": [2, 3, 4],
+      "penaltyPoints": 2,
+      "replace": { "Sofa": "SofaC" },
+      "label": "sofa group with less free floor in front of it and beside it (0.70 m in front instead of 1.00 m)"
+    },
+    {
+      "id": "living-compact",
+      "room": "Living room",
+      "aptTypes": [2, 3, 4],
+      "penaltyPoints": 4,
+      "replace": { "Sofa": "SofaC", "Dining": "DiningC" },
+      "label": "sofa group with less free floor (0.70 m in front instead of 1.00 m) and dining table with 0.40 m free around it (instead of 0.50 m)"
+    },
+    {
+      "id": "living-sofa-alone",
+      "room": "Living room",
+      "aptTypes": [2],
+      "penaltyPoints": 5,
+      "replace": { "Sofa": { "name": "Sofa", "aptType": 1 } },
+      "label": "two-seat sofa of a 1-room apartment, 2.00 x 1.30 m (instead of the sofa with coffee table, 2.90 x 2.80 m)"
+    },
+    {
+      "id": "living-sofa-no-armchair",
+      "room": "Living room",
+      "aptTypes": [3, 4],
+      "penaltyPoints": 5,
+      "replace": { "Sofa": { "name": "Sofa", "aptType": 2 } },
+      "label": "sofa and coffee table of a 2-room apartment, 2.90 x 2.80 m, without armchairs (instead of 4.10 x 2.80 m)"
+    },
+    {
+      "id": "living-table-4-sofa-compact",
+      "room": "Living room",
+      "aptTypes": [3],
+      "penaltyPoints": 7,
+      "replace": { "Dining": "Dining4", "Sofa": "SofaC" },
+      "label": "dining table for 4 (instead of 5) and sofa group with less free floor"
+    },
+    {
+      "id": "living-table-5-sofa-compact",
+      "room": "Living room",
+      "aptTypes": [4],
+      "penaltyPoints": 7,
+      "replace": { "Dining": { "name": "Dining", "aptType": 3 }, "Sofa": "SofaC" },
+      "label": "dining table for 5 of a 3-room apartment (instead of 6) and sofa group with less free floor"
+    },
+    {
+      "id": "living-table-4-sofa-no-armchair",
+      "room": "Living room",
+      "aptTypes": [3],
+      "penaltyPoints": 10,
+      "replace": { "Dining": "Dining4", "Sofa": { "name": "Sofa", "aptType": 2 } },
+      "label": "dining table for 4 (instead of 5) and sofa with coffee table, without the armchair"
+    },
+    {
+      "id": "living-table-5-sofa-no-armchair",
+      "room": "Living room",
+      "aptTypes": [4],
+      "penaltyPoints": 10,
+      "replace": { "Dining": { "name": "Dining", "aptType": 3 }, "Sofa": { "name": "Sofa", "aptType": 2 } },
+      "label": "dining table for 5 of a 3-room apartment (instead of 6) and sofa with coffee table, without armchairs"
+    },
+    {
+      "id": "living-smallest",
+      "room": "Living room",
+      "aptTypes": [4],
+      "penaltyPoints": 15,
+      "replace": { "Dining": { "name": "Dining4", "aptType": 3 }, "Sofa": { "name": "Sofa", "aptType": 2 } },
+      "label": "dining table for 4 (instead of 6) and sofa with coffee table, without armchairs"
     }
   ]
 }
