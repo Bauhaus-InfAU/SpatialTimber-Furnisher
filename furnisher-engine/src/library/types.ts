@@ -59,6 +59,8 @@ export interface FallbackRule {
   /** Regular furniture name (any alternative of a step) → the piece used instead. */
   replace:  Record<string, FallbackPieceRef>;
   label:    string;
+  /** Points taken off the room score for this rule; when absent, the set's penaltyPoints. */
+  penaltyPoints?: number;
 }
 
 export interface FallbackSet {
